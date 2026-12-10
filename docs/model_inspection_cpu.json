@@ -1,0 +1,206 @@
+{
+  "environment": {
+    "python": "3.11.15",
+    "python_executable": "<local Python 3.11.15 CPU environment>",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "torch": "2.2.2",
+    "cuda_build": null,
+    "cuda_available": false,
+    "device": "cpu",
+    "cpu_threads": 4,
+    "gpu": null
+  },
+  "config": "configs/default.yaml",
+  "seed": 42,
+  "normalization_enabled": false,
+  "total_parameters": 22883139,
+  "trainable_parameters": 22883139,
+  "masked_parameter_elements": 9,
+  "module_parameters": {
+    "dwt": {
+      "total": 0,
+      "trainable": 0
+    },
+    "pixel_mapping": {
+      "total": 0,
+      "trainable": 0
+    },
+    "low_normalization": {
+      "total": 0,
+      "trainable": 0
+    },
+    "high_normalization": {
+      "total": 0,
+      "trainable": 0
+    },
+    "wdrm": {
+      "total": 1921,
+      "trainable": 1921
+    },
+    "low_encoder": {
+      "total": 11168832,
+      "trainable": 11168832
+    },
+    "high_encoder": {
+      "total": 11185536,
+      "trainable": 11185536
+    },
+    "classifier": {
+      "total": 526850,
+      "trainable": 526850
+    }
+  },
+  "input_shape": [
+    2,
+    3,
+    256,
+    256
+  ],
+  "output_shapes": {
+    "logits": [
+      2,
+      2
+    ],
+    "low_features": [
+      2,
+      512
+    ],
+    "high_features": [
+      2,
+      512
+    ],
+    "fused_features": [
+      2,
+      1024
+    ],
+    "intermediates": {
+      "ll": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "lh": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "hl": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "hh": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "low_mapped": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "low_input": [
+        2,
+        3,
+        128,
+        128
+      ],
+      "high_input": [
+        2,
+        9,
+        128,
+        128
+      ],
+      "wdrm": {
+        "output": [
+          2,
+          32,
+          128,
+          128
+        ],
+        "correlations": [
+          2,
+          3,
+          128,
+          128
+        ],
+        "context_lh": [
+          2,
+          6,
+          128,
+          128
+        ],
+        "residual_lh": [
+          2,
+          3,
+          128,
+          128
+        ],
+        "embedding_lh": [
+          2,
+          16,
+          128,
+          128
+        ],
+        "context_hl": [
+          2,
+          6,
+          128,
+          128
+        ],
+        "residual_hl": [
+          2,
+          3,
+          128,
+          128
+        ],
+        "embedding_hl": [
+          2,
+          16,
+          128,
+          128
+        ],
+        "context_hh": [
+          2,
+          6,
+          128,
+          128
+        ],
+        "residual_hh": [
+          2,
+          3,
+          128,
+          128
+        ],
+        "embedding_hh": [
+          2,
+          16,
+          128,
+          128
+        ]
+      }
+    }
+  },
+  "conv_linear_macs_per_batch": 36160702464,
+  "conv_linear_macs_per_image": 18080351232,
+  "conv_linear_flops_per_image": 36160702464,
+  "flop_scope": "Conv2d+Linear only; multiply/add=2 FLOPs. Dense 3x3 masked kernels counted; excludes all other ops. Not full-model FLOPs.",
+  "eval_forward_ms": [
+    192.52000004053116,
+    195.48600004054606,
+    202.66219996847212
+  ],
+  "eval_forward_mean_ms": 196.88940001651645,
+  "cuda_eval_peak_allocated_bytes": null,
+  "backward": {
+    "loss": 0.8004459142684937,
+    "all_parameter_tensors_have_finite_nonzero_gradient": true,
+    "cuda_peak_allocated_bytes": null
+  },
+  "publication_note": "Machine-specific executable and checkout paths were removed; measured values are unchanged."
+}

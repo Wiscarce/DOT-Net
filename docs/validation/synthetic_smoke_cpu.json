@@ -1,0 +1,72 @@
+{
+  "kind": "synthetic_smoke_only",
+  "real_data_used": false,
+  "model_parameters": 22883139,
+  "manifest_fingerprint": "1c462f84e62437a5b9c85eac9e3c80f37dfe54a3f8bf52dbe73184f6777e6081",
+  "statistics_fingerprint": "0de9e6aa16a9f2e2a1edc55baca3858d5c8ba5e0a9c5558711446763a028ce5e",
+  "split_sizes": {
+    "train": 42,
+    "validation": 14,
+    "test": 4
+  },
+  "statistics_sample_count": 42,
+  "normalization_enabled": true,
+  "checkpoint_resume_completed": true,
+  "next_epoch": 2,
+  "history": [
+    {
+      "epoch": 0,
+      "learning_rate": 0.0001,
+      "train": {
+        "loss": 0.6924739480018616,
+        "samples": 4,
+        "optimizer_steps": 1,
+        "batches": 2,
+        "nominal_effective_batch_size": 4,
+        "sampler_draws_per_epoch": 42,
+        "drop_last_draws_per_epoch": 0,
+        "partial_epoch": true
+      },
+      "validation": {
+        "acc": 0.5714285714285714,
+        "ap": 0.6174603174603175,
+        "auc": 0.5306122448979592,
+        "real_acc": 0.2857142857142857,
+        "fake_acc": 0.8571428571428571,
+        "balanced_accuracy": 0.5714285714285714,
+        "samples": 14,
+        "threshold": 0.5,
+        "loss": 0.6925625801086426
+      }
+    },
+    {
+      "epoch": 1,
+      "learning_rate": 5e-05,
+      "train": {
+        "loss": 0.7042239606380463,
+        "samples": 4,
+        "optimizer_steps": 1,
+        "batches": 2,
+        "nominal_effective_batch_size": 4,
+        "sampler_draws_per_epoch": 42,
+        "drop_last_draws_per_epoch": 0,
+        "partial_epoch": true
+      },
+      "validation": {
+        "acc": 0.5,
+        "ap": 0.6453823953823954,
+        "auc": 0.5510204081632653,
+        "real_acc": 0.0,
+        "fake_acc": 1.0,
+        "balanced_accuracy": 0.5,
+        "samples": 14,
+        "threshold": 0.5,
+        "loss": 0.6924704142979213
+      }
+    }
+  ],
+  "torch": "2.2.2",
+  "device": "cpu",
+  "synthetic_metrics_are_detection_results": false,
+  "temporary_images_and_checkpoints_removed_after_run": true
+}

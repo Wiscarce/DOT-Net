@@ -1,0 +1,7 @@
+# Reference target in Server Environment.md: torch 2.5.1+cu124, PyYAML 6.0.2.
+# Also validated on local torch 2.2.2 CPU; do not install without authorization.
+torch>=2.2,<2.6
+PyYAML>=6.0,<7
+# Image loading, perceptual hashes, metrics and numerical reference tests:
+numpy>=1.26,<3
+Pillow>=10,<12
