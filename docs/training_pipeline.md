@@ -42,7 +42,7 @@
 
 两次 warmup epoch 的 LR 分别为 base×1/2、base，之后从 base 开始余弦衰减；调度器在每个 epoch 结束后步进。每个 minibatch 至少两张，DataLoader `drop_last=True` 满足原分类头的 BatchNorm1d；日志记录抽样次数、丢弃抽样数和实际处理样本数。若使用 batch 16、`accumulation_steps=2`，标称有效 batch 为 32。累积末组不足设定次数时按实际组内样本总数归一化，不缩小其梯度；梯度累积不能使 BatchNorm 等价于一次大 batch。
 
-CUDA 支持 fp16 GradScaler 或 bf16 autocast，设备不可用或不支持 BF16 时明确报错。CPU smoke 显式使用 fp32，不静默把 CUDA AMP 改成 CPU 运行。确定性模式的 CUBLAS workspace 设置仅作用于当前 Python 进程，不改变 Conda、驱动或服务器持久配置。CUDA 路径尚未执行验证。
+CUDA 支持 fp16 GradScaler 或 bf16 autocast，设备不可用或不支持 BF16 时明确报错。CPU smoke 显式使用 fp32，不静默把 CUDA AMP 改成 CPU 运行。确定性模式的 CUBLAS workspace 设置仅作用于当前 Python 进程，不改变 Conda、驱动或服务器持久配置。截至 2026-12-12，用户在 RTX 5090 / dot / PyTorch 2.7.1+cu128 上通过 52 项单元测试、完整模型 FP32 CUDA 前后向，以及调用 train_epoch 的 BF16 batch 32 两次随机数据 AdamW 更新检查（未启用真实数据标准化，峰值已分配显存约 3.20 GiB）。真实数据训练、完整 train_run 的 GPU checkpoint 保存与恢复尚未验证；详细记录见 [服务器环境文档](<../Server Environment.md>)。
 
 输出按 `<held_out>_seed<seed>` 分目录：
 

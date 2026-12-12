@@ -11,7 +11,7 @@
 ```text
 DOT-Net/                           GitHub 克隆目录；本地已有目录可保持 DOF-Net
 ├── DOF-Net_V2.0_Experiment_Plan.md   原实验规划，保留
-├── Server Environment.md           原服务器记录，保留
+├── Server Environment.md           当前 RTX 5090/dot 环境、验证结果及旧实例历史
 ├── README.md
 ├── requirements.txt                依赖范围说明，不自动安装
 ├── .gitignore
@@ -62,7 +62,7 @@ DOT-Net/                           GitHub 克隆目录；本地已有目录可�
 
 ## 本地运行
 
-在已有且满足 [requirements.txt](requirements.txt) 的 Python 环境中执行。已在本地 Python 3.11.15、PyTorch 2.2.2 CPU 上验证；CUDA 尚未验证。脚本不会创建 Conda 环境、安装依赖或下载数据/权重。
+在已有且满足 [requirements.txt](requirements.txt) 的 Python 环境中执行。已在本地 Python 3.11.15、PyTorch 2.2.2 CPU 上验证；服务器 RTX 5090 的 CUDA/BF16 验证见 [服务器环境记录](<Server Environment.md>)。脚本不会创建 Conda 环境、安装依赖或下载数据/权重。
 
 ```bash
 git clone git@github.com:Wiscarce/DOT-Net.git
@@ -98,7 +98,7 @@ with torch.no_grad():
 
 ## AutoDL 环境检查
 
-以下是供服务器端执行的只读命令，本轮未远程执行。环境文档沿用旧项目 `Beyound-Semantics` 的记录，其项目目录不能直接当作 DOF-Net 服务器目录。先进入实际同步的 DOF-Net 根目录。
+2026-12-12，用户在新 AutoDL 实例完成环境与模型检查：RTX 5090、Python 3.11.18、PyTorch 2.7.1+cu128，Conda 环境统一命名为 `dot`，项目路径为 `/root/autodl-tmp/DOT-Net`。安装命令、实测结果及数据迁移边界见 [服务器环境记录](<Server Environment.md>)。以下命令可用于后续复查。
 
 ```bash
 cat /etc/os-release
@@ -111,7 +111,16 @@ nvcc --version
 df -h /root/autodl-tmp
 ```
 
-先从 `conda info --envs` 中选择并核实已有解释器；不假设某个项目环境存在，不执行 `conda create`、`pip install` 或修改 base。选定环境后：
+激活已验证的 `dot` 环境后检查。若换到其他实例，先核验环境是否存在；不向 base 安装项目依赖。当前 `requirements.txt` 的 `torch<2.6` 仍与 RTX 5090 环境冲突，请按服务器环境记录单独安装。
+
+```bash
+source /root/miniconda3/etc/profile.d/conda.sh
+conda activate dot
+cd /root/autodl-tmp/DOT-Net
+python -m pip check
+```
+
+选定环境后：
 
 ```bash
 python - <<'PY'
@@ -123,7 +132,7 @@ from pathlib import Path
 print('Python executable:', sys.executable)
 print('Python:', sys.version)
 print('Conda env:', os.environ.get('CONDA_DEFAULT_ENV'))
-for name in ('torch', 'torchvision', 'numpy', 'yaml'):
+for name in ('torch', 'numpy', 'yaml', 'PIL'):
     try:
         module = importlib.import_module(name)
         print(name, getattr(module, '__version__', 'unknown'))
@@ -163,9 +172,9 @@ GPU 分配后再执行：
 python -m scripts.inspect_model --config configs/default.yaml --device cuda --batch-size 2 --backward --output outputs/model_inspection_cuda.json
 ```
 
-CUDA 命令测量的是 FP32 模型检查；本轮没有执行 CUDA、AMP 或目标 batch size 32 的显存验证。脚本输出总参数、各顶层模块参数、全部中间尺寸、Conv2d/Linear MACs 与 FLOPs 估计、预热后前向耗时和 CUDA 峰值已分配显存。它不访问真实数据，也不执行训练循环。
+该 CUDA 命令测量的是 FP32 模型检查。2026-12-12 用户实测：52 项单元测试通过，batch 2 完整模型 FP32 CUDA 前后向通过；另调用现有训练器完成 BF16、batch 32 的两个随机数据 AdamW 更新，峰值已分配显存约 3.20 GiB。BF16 结果来自独立检查，不是该命令的 AMP 测量；真实数据训练和 GPU checkpoint 恢复尚未验证。脚本输出总参数、各顶层模块参数、全部中间尺寸、Conv2d/Linear MACs 与 FLOPs 估计、预热后前向耗时和 CUDA 峰值已分配显存。它不访问真实数据，也不执行训练循环。
 
-数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。本轮只执行合成 smoke，不执行这些真实数据命令。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
+数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。当前服务器数据仍在迁移，尚未执行真实数据训练命令。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
 
 ## 自动验证与提交范围
 

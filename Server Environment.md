@@ -1,3 +1,174 @@
+# DOF-Net 服务器环境与验证记录
+
+更新日期：2026-12-12（Asia/Shanghai）。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，服务器代码的 Git commit 尚未记录。
+
+## 1. 项目与环境命名
+
+| 项目 | 当前约定或实测值 |
+|---|---|
+| 代码仓库 | [Wiscarce/DOT-Net](https://github.com/Wiscarce/DOT-Net) |
+| 研究模型 | DOF-Net V2.0 |
+| 本地目录 | `D:\AIGID Research\DOF-Net` |
+| 服务器项目根目录 | `/root/autodl-tmp/DOT-Net`，已在该目录完成检查 |
+| Conda 环境名 | **dot**，后续统一保持此名称 |
+| Conda 环境路径 | `/root/miniconda3/envs/dot` |
+| Python 解释器 | `/root/miniconda3/envs/dot/bin/python` |
+| GenImage 配置路径 | `/root/autodl-tmp/Datasets/GenImage`；用户计划沿用旧路径，迁移完成后核验 |
+
+仓库根目录实际文件名为 `Server Environment.md`，继续使用该文件，不另建大小写或下划线变体。旧项目 `Beyound-Semantics` 的环境和命令仅在文末保留为历史资料。
+
+## 2. 当前实例硬件与系统
+
+| 项目 | 用户提供的实测值 |
+|---|---|
+| 操作系统 | Ubuntu 22.04.4 LTS，x86_64 |
+| 内核 / glibc | Linux 6.8.0-106-generic / glibc 2.35 |
+| GPU | NVIDIA GeForce RTX 5090 |
+| GPU 显存 | `nvidia-smi` 显示 32607 MiB（32 GB 级别） |
+| NVIDIA Driver | 590.48.01 |
+| `nvidia-smi` CUDA Version | 13.1，表示驱动支持的 CUDA 版本上限 |
+| GPU compute capability | `(12, 0)` |
+| `nproc` | 16；CPU 型号及容器 CPU 配额未单独核验 |
+| `free -h` | 总内存 251 GiB、当时 available 205 GiB；容器内存限制未单独核验 |
+| `/dev/shm` | 16 GiB |
+| Conda | 24.4.0，安装于 `/root/miniconda3` |
+
+磁盘是检查时的文件系统视图：`/` 为 overlay，显示总量 15T、可用 3.0T；`/root/autodl-tmp` 为网络挂载，显示总量 100T、可用 80T。**这些不是个人存储配额**；实际配额仍需查看 AutoDL 控制台。
+
+系统 CUDA Toolkit / `nvcc` 版本本次未提供。不能由驱动显示的 13.1 推断已安装 Toolkit 13.1。当前使用官方 PyTorch wheel 及其 CUDA 运行时依赖，不需要为现有纯 PyTorch 模型额外安装系统 Toolkit。
+
+## 3. 已验证的 dot 软件环境
+
+| 软件或能力 | 实测结果 |
+|---|---|
+| Python | 3.11.18 |
+| PyTorch | 2.7.1+cu128 |
+| PyTorch CUDA runtime | 12.8 |
+| NumPy | 1.26.4 |
+| PyYAML | 6.0.2 |
+| Pillow | 11.1.0 |
+| `python -m pip check` | `No broken requirements found.` |
+| `torch.cuda.is_available()` | True |
+| `torch.cuda.is_bf16_supported()` | True |
+| 构建架构列表 | `sm_75`, `sm_80`, `sm_86`, `sm_90`, `sm_100`, `sm_120`, `compute_120` |
+
+选择依据：[PyTorch 2.7 官方说明](https://pytorch.org/blog/pytorch-2-7/)包含 Blackwell 与 CUDA 12.8 支持，[官方历史版本安装表](https://pytorch.org/get-started/previous-versions/)提供 2.7.1/cu128 wheel。当前代码不要求 torchvision、torchaudio 或预训练权重。
+
+### 激活与安装
+
+已有 `dot` 时只需激活，不要重复创建，也不要向 base 安装项目依赖：
+
+```bash
+source /root/miniconda3/etc/profile.d/conda.sh
+conda activate dot
+python --version
+command -v python
+python -m pip check
+cd /root/autodl-tmp/DOT-Net
+```
+
+本次曾遇到 `CondaError: Run 'conda init' before 'conda activate'`：执行 `conda init` 修改 `.bashrc` 后，当前 shell 尚未加载初始化。上面的 `source .../conda.sh` 已用于解决该问题；不需要重建环境。
+
+仅在其他实例尚无 `dot` 环境时，按本次安装组合创建：
+
+```bash
+source /root/miniconda3/etc/profile.d/conda.sh
+conda create -n dot python=3.11 pip -y
+conda activate dot
+python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install numpy==1.26.4 PyYAML==6.0.2 Pillow==11.1.0
+python -m pip check
+```
+
+`python=3.11` 指定 minor 版本；本次实际解析为 3.11.18，不保证以后创建时解析到相同 patch。完整传递依赖以实际环境快照为准。
+
+**依赖文件的已知限制：** 当前根目录 `requirements.txt` 仍为旧 CPU/旧服务器范围 `torch>=2.2,<2.6`，与本次 RTX 5090 环境冲突。新实例按上面单独安装，暂不执行 `pip install -r requirements.txt`，否则会尝试将 torch 降回旧范围。本次仅更新环境文档，未扩大依赖范围或修改 CPU CI；CPU CI 仍使用 2.5.1。
+
+环境快照命令已提供给用户，**尚未收到执行结果**：
+
+```bash
+mkdir -p outputs/environment
+python -m pip freeze > outputs/environment/pip-freeze.txt
+conda env export -n dot --no-builds > outputs/environment/conda-dot.yaml
+```
+
+## 4. 2026-12-12 验证结果
+
+### 4.1 基础 GPU 与单元测试
+
+- 基础矩阵运算：FP32、BF16 前向与反向均 PASS。
+- `python -m unittest discover -s tests -v`：**52 项全部通过，用时 43.773 秒**。
+- 测试日志出现旧 `torch.cuda.amp.GradScaler` 的 FutureWarning，没有导致测试失败；尚未迁移该 API。
+- 单元测试中的训练指标来自测试夹具，不能当作真实检测性能。
+
+### 4.2 完整模型 FP32 CUDA 检查
+
+在项目根目录执行：
+
+```bash
+python -m scripts.inspect_model \
+  --config configs/default.yaml \
+  --device cuda \
+  --batch-size 2 \
+  --backward \
+  --output outputs/model_inspection_cuda.json
+```
+
+| 检查项 | 用户贴回结果 |
+|---|---|
+| 输入 / logits | `[2,3,256,256]` / `[2,2]` |
+| 总参数 / 可训练参数 | 22,883,139 / 22,883,139 |
+| 低频 / 高频特征 | 均为 `[2,512]` |
+| 融合特征 | `[2,1024]` |
+| 标准化 | `normalization_enabled=false`，仅用于无真实统计量的随机输入检查 |
+| 平均 eval 前向耗时 | 5.375779544313748 ms / batch，1 次预热、3 次测量 |
+| eval 峰值已分配显存 | 162,322,944 bytes |
+| 前后向峰值已分配显存 | 501,397,504 bytes，约 478 MiB |
+| loss | 0.5793502330780029，随机输入诊断值 |
+| 参数梯度 | 所有可训练参数张量均有有限、非零梯度 |
+
+该脚本未执行 optimizer step，耗时不是完整训练吞吐。Conv2d+Linear 的估算为每图 18,080,351,232 MACs、36,160,702,464 FLOPs（乘加算 2 FLOPs），不包括其他操作，不能标为完整模型总 FLOPs。
+
+### 4.3 BF16、batch size 32、AdamW 更新检查
+
+用户执行了本聊天提供的临时 Python 命令，直接调用现有 `engine.trainer.train_epoch`。该检查未新增仓库脚本；不要将不支持 AMP 参数的 `inspect_model` 命令当作 BF16 检查入口。
+
+运行条件：默认配置、seed 42、确定性模式、`CUBLAS_WORKSPACE_CONFIG=:4096:8`、4 个 CPU 线程；完整 DOF-Net、0–255 float32 随机 RGB、随机输入的交替二分类标签、BF16 autocast；AdamW 的 LR/WD 均为 1e-4，batch size 32、累积步数 1、DataLoader workers 0、无真实数据标准化。GradScaler 关闭，执行两个优化器更新，不保存训练 checkpoint。
+
+| 检查项 | 用户贴回结果 |
+|---|---|
+| 处理样本 / batch / optimizer steps | 64 / 2 / 2 |
+| 平均 loss | 0.7349695861339569，随机输入诊断值 |
+| 分类头权重确实更新 | True |
+| 更新后所有模型参数有限 | True |
+| 峰值已分配显存 | 3.1991987228393555 GiB |
+| 峰值预留显存 | 3.271484375 GiB |
+| 状态 | PASS |
+
+命令写出的诊断摘要路径为服务器 `outputs/bf16_batch32_smoke.json`；助手依据贴回 JSON 记录数值，未下载或独立读取服务器文件。该结果只支持上述条件下两个 BF16 训练更新可运行，不能推断真实训练吞吐、收敛、检测性能或最大可用 batch。后续保持规划中的 BF16、batch size 32，待真实数据检查后再决定是否调整。
+
+## 5. 数据迁移与训练边界
+
+- 用户表示 GenImage 等数据集尚未全部迁移，计划保持旧路径。当前配置仍为 `/root/autodl-tmp/Datasets/GenImage`，不是已核验的迁移完成状态。
+- 新实例最初目录列表出现小写 `/root/autodl-tmp/datasets`；Linux 路径区分大小写，不能据此认定大写 `Datasets/GenImage` 已存在，也不应擅自移动或改名。
+- 旧实例的八生成器目录、图像计数、压缩包和解压状态只保留为历史资料；尚未在新实例重新核验。
+- 默认配置关闭标准化供随机输入检查。真实训练入口会验证最终训练划分的统计量并生成启用标准化的解析配置。不能用随机输入或测试夹具统计量替代真实训练统计量。
+- **本实例尚未验证**：完整数据迁移与图像完整性、全量索引/去重与 LOGO 划分、真实训练集统计量、真实数据 CUDA/BF16 训练、GPU checkpoint 保存与恢复、长期运行及正式检测指标。
+- 旧本地 CPU 合成 smoke 和 checkpoint 恢复记录仍见 [训练流程](docs/training_pipeline.md)；本次随机 GPU 检查不代表已在新实例重复完整恢复流程。
+
+数据迁移后先核对实际根目录与配置，再按 [训练流程](docs/training_pipeline.md)准备 manifest、训练集统计量和有界真实数据验证。不得仅因本次环境检查通过就宣称正式实验完成。
+
+## 6. 维护约定
+
+当前环境固定使用 `dot`。本地负责代码与静态检查，用户在 AutoDL 分阶段执行命令并返回结果；未经本次实测确认的信息需注明待核验。`outputs/` 中数据、权重、日志和环境快照不进入 Git。更新该文档并不表示已向 GitHub push 或已同步服务器代码。
+
+## 7. 历史记录：旧 Beyound-Semantics 实例
+
+以下内容原样保留供追溯。**整个折叠区均为旧实例历史记录，其中的项目命名、环境创建指令、数据就绪状态和待办事项不适用于当前 DOF-Net 实例；当前状态以本文件第 1–6 节为准。**
+
+<details>
+<summary>展开旧实例原始环境文档（历史内容，不作为当前操作指令）</summary>
+
 # Server Environment & Development Configuration
 
 > DOF-Net repository note (2026-12-10): This file is a retained historical environment record from `Beyound-Semantics`. The current repository is `git@github.com:Wiscarce/DOT-Net.git`, and the model is DOF-Net V2.0. Old project naming, clone commands and environment-creation instructions below are historical context, not commands to apply to this project. No dedicated DOF-Net server directory or Conda environment has been verified. Follow the current README and configuration; do not create/modify server environments without authorization.
@@ -552,3 +723,5 @@ Keep this document focused on server and development environment information.
 Paper methodology, experimental hypotheses, model architecture and reproduction results should be maintained separately in project documentation.
 
 **End of document.**
+
+</details>
