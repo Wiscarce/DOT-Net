@@ -57,7 +57,7 @@ training:
   cpu_threads: 4
   deterministic: true
 data:
-  genimage_root: /root/autodl-tmp/Datasets/GenImage
+  genimage_root: /root/autodl-tmp/datasets/GenImage
   forensynths_root: null  # Not recorded; verify on server.
   dda_coco_root: null
   class_to_idx: {nature: 0, ai: 1}

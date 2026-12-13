@@ -1,6 +1,6 @@
 # DOF-Net 服务器环境与验证记录
 
-更新日期：2026-12-12（Asia/Shanghai）。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，服务器代码的 Git commit 尚未记录。
+更新日期：2026-12-13（Asia/Shanghai）。环境与模型实测日期为 2026-12-12；2026-12-13 按用户提供的位置修正 GenImage 路径。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出及路径说明；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，服务器代码的 Git commit 尚未记录。
 
 ## 1. 项目与环境命名
 
@@ -13,7 +13,7 @@
 | Conda 环境名 | **dot**，后续统一保持此名称 |
 | Conda 环境路径 | `/root/miniconda3/envs/dot` |
 | Python 解释器 | `/root/miniconda3/envs/dot/bin/python` |
-| GenImage 配置路径 | `/root/autodl-tmp/Datasets/GenImage`；用户计划沿用旧路径，迁移完成后核验 |
+| GenImage 配置路径 | `/root/autodl-tmp/datasets/GenImage`；用户于 2026-12-13 提供的位置，迁移完整性及八生成器目录仍待检查 |
 
 仓库根目录实际文件名为 `Server Environment.md`，继续使用该文件，不另建大小写或下划线变体。旧项目 `Beyound-Semantics` 的环境和命令仅在文末保留为历史资料。
 
@@ -149,8 +149,8 @@ python -m scripts.inspect_model \
 
 ## 5. 数据迁移与训练边界
 
-- 用户表示 GenImage 等数据集尚未全部迁移，计划保持旧路径。当前配置仍为 `/root/autodl-tmp/Datasets/GenImage`，不是已核验的迁移完成状态。
-- 新实例最初目录列表出现小写 `/root/autodl-tmp/datasets`；Linux 路径区分大小写，不能据此认定大写 `Datasets/GenImage` 已存在，也不应擅自移动或改名。
+- 用户于 2026-12-13 提供当前 GenImage 位置为 `/root/autodl-tmp/datasets/GenImage`，本地默认配置已同步修正。该路径说明不代表迁移完整性已检查，服务器配置副本仍需核对。
+- 当前实例使用小写 `datasets`，旧实例使用大写 `Datasets`；Linux 路径区分大小写，应修改配置以匹配实际位置，不应为沿用旧路径移动或改名数据目录。
 - 旧实例的八生成器目录、图像计数、压缩包和解压状态只保留为历史资料；尚未在新实例重新核验。
 - 默认配置关闭标准化供随机输入检查。真实训练入口会验证最终训练划分的统计量并生成启用标准化的解析配置。不能用随机输入或测试夹具统计量替代真实训练统计量。
 - **本实例尚未验证**：完整数据迁移与图像完整性、全量索引/去重与 LOGO 划分、真实训练集统计量、真实数据 CUDA/BF16 训练、GPU checkpoint 保存与恢复、长期运行及正式检测指标。
