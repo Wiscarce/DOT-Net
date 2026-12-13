@@ -67,6 +67,7 @@ data:
   split_seed: 42
   perceptual_hamming_threshold: 4
   source_groups_file: null  # Optional JSON: dataset-relative path -> source group ID.
+  zero_byte_exclusions_file: configs/genimage_zero_byte_exclusions.json
   index_path: outputs/manifests/genimage_index.json
   manifest_path: outputs/manifests/ADM.json
   statistics_path: outputs/statistics/ADM.json

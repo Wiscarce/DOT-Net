@@ -1,6 +1,6 @@
 # DOF-Net 服务器环境与验证记录
 
-更新日期：2026-12-13（Asia/Shanghai）。环境与模型实测日期为 2026-12-12；2026-12-13 按用户提供的位置修正 GenImage 路径。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出及路径说明；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，服务器代码的 Git commit 尚未记录。
+更新日期：2026-12-13（Asia/Shanghai）。环境与模型实测日期为 2026-12-12；2026-12-13 按用户提供的位置修正 GenImage 路径，并记录用户确认数据集迁移完成。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出及路径说明；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，服务器代码的 Git commit 尚未记录。
 
 ## 1. 项目与环境命名
 
@@ -13,7 +13,7 @@
 | Conda 环境名 | **dot**，后续统一保持此名称 |
 | Conda 环境路径 | `/root/miniconda3/envs/dot` |
 | Python 解释器 | `/root/miniconda3/envs/dot/bin/python` |
-| GenImage 配置路径 | `/root/autodl-tmp/datasets/GenImage`；用户于 2026-12-13 提供的位置，迁移完整性及八生成器目录仍待检查 |
+| GenImage 配置路径 | `/root/autodl-tmp/datasets/GenImage`；2026-12-13 用户确认迁移完成，八生成器目录与加载器一致，32 个类别目录及每目录一张图片抽查通过；全量内容仍待核验 |
 
 仓库根目录实际文件名为 `Server Environment.md`，继续使用该文件，不另建大小写或下划线变体。旧项目 `Beyound-Semantics` 的环境和命令仅在文末保留为历史资料。
 
@@ -149,14 +149,17 @@ python -m scripts.inspect_model \
 
 ## 5. 数据迁移与训练边界
 
-- 用户于 2026-12-13 提供当前 GenImage 位置为 `/root/autodl-tmp/datasets/GenImage`，本地默认配置已同步修正。该路径说明不代表迁移完整性已检查，服务器配置副本仍需核对。
+- 用户于 2026-12-13 确认数据集迁移完成。GenImage 位于 `/root/autodl-tmp/datasets/GenImage`，本地默认配置已同步修正；用户贴回的服务器配置检查显示同一路径且目录存在。八个生成器的内部目录与加载器一致，32 个 train/val × nature/ai 目录及每目录一张图片的校验、RGB 解码均通过。尚无全量图片计数、内容校验或迁移前后校验和对照结果。
 - 当前实例使用小写 `datasets`，旧实例使用大写 `Datasets`；Linux 路径区分大小写，应修改配置以匹配实际位置，不应为沿用旧路径移动或改名数据目录。
-- 旧实例的八生成器目录、图像计数、压缩包和解压状态只保留为历史资料；尚未在新实例重新核验。
+- 2026-12-13 全量索引首次尝试因 ADM 的 `115_adm_135.PNG` 无法解码而停止。用户随后扫描发现 17 个 0 字节图片（ADM 6、BigGAN 4、Midjourney 3、SD1.4 3、GLIDE 1，均在 train/ai），并用 `/usr/bin/7zz` 21.07 查询保留的分卷 ZIP：全部 17 个归档条目的 Size 同样为 0；不能由重新解压这些条目恢复图片内容。
+- 审计输出位于服务器 `outputs/logs/genimage_zero_byte_images.txt` 与 `outputs/logs/zero_byte_archive_audit.json`。本地代码新增 [显式排除清单](configs/genimage_zero_byte_exclusions.json)，仅匹配这 17 个现存空文件；其他坏图仍报错，索引和划分记录排除原因与数量。服务器尚需同步本次代码、配置与清单，并重新运行索引；这不是已通过全量扫描的记录。
+- 用户提供的目录树还显示 `/root/autodl-tmp/datasets/` 下的 Chameleon、DDA-COCO、ForenSynths、SynthBuster、aigc_detect_benchmark、coco2017 和 places365。这里只记录迁移完成的用户说明与目录可见性，其他数据集的样本数、内容完整性、标签和评测加载器兼容性均未核验。
+- 旧实例的图像计数、压缩包和解压状态只保留为历史资料；不能当作新实例的全量核验结果。
 - 默认配置关闭标准化供随机输入检查。真实训练入口会验证最终训练划分的统计量并生成启用标准化的解析配置。不能用随机输入或测试夹具统计量替代真实训练统计量。
-- **本实例尚未验证**：完整数据迁移与图像完整性、全量索引/去重与 LOGO 划分、真实训练集统计量、真实数据 CUDA/BF16 训练、GPU checkpoint 保存与恢复、长期运行及正式检测指标。
+- **本实例尚未验证**：全量图像完整性、全量索引/去重与 LOGO 划分、真实训练集统计量、真实数据 CUDA/BF16 训练、GPU checkpoint 保存与恢复、长期运行及正式检测指标。
 - 旧本地 CPU 合成 smoke 和 checkpoint 恢复记录仍见 [训练流程](docs/training_pipeline.md)；本次随机 GPU 检查不代表已在新实例重复完整恢复流程。
 
-数据迁移后先核对实际根目录与配置，再按 [训练流程](docs/training_pipeline.md)准备 manifest、训练集统计量和有界真实数据验证。不得仅因本次环境检查通过就宣称正式实验完成。
+迁移状态、根目录、八生成器目录及每目录一张图片抽查已确认；下一步按 [训练流程](docs/training_pipeline.md)构建全量索引并检查 manifest，再准备训练集统计量和有界真实数据验证。不得仅因本次环境检查通过就宣称正式实验完成。
 
 ## 6. 维护约定
 

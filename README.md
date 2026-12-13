@@ -6,6 +6,8 @@
 
 本地 CPU 验证日期：2026-12-10（Asia/Shanghai）。**52 项单元测试通过，完整 DOF-Net 合成数据训练及 checkpoint 恢复 smoke test 通过。** 数据与训练用法见 [训练流程说明](docs/training_pipeline.md)，结果快照见 [合成 smoke 摘要](docs/validation/synthetic_smoke_cpu.json)。模型数值实现与复查见 [模型实现说明](docs/implementation.md)。未开展真实数据正式训练。
 
+2026-12-13 增加已核验空图片的显式排除支持后，本地 Python 3.11.15 / PyTorch 2.2.2 CPU 的 **58 项单元测试通过**，完整模型合成训练和 checkpoint 恢复检查再次通过；本次改动尚未同步服务器并重跑全量索引。
+
 ## 目录与文件功能
 
 ```text
@@ -16,7 +18,8 @@ DOT-Net/                           GitHub 克隆目录；本地已有目录可�
 ├── requirements.txt                依赖范围说明，不自动安装
 ├── .gitignore
 ├── configs/
-│   └── default.yaml                固定架构、训练参数、数据/输出路径
+│   ├── default.yaml                固定架构、训练参数、数据/输出路径
+│   └── genimage_zero_byte_exclusions.json  17 张已核验空图片的显式排除清单
 ├── datasets/
 │   ├── __init__.py
 │   ├── manifest.py                 八生成器索引、MD5/感知哈希、分组 LOGO 划分
@@ -43,6 +46,7 @@ DOT-Net/                           GitHub 克隆目录；本地已有目录可�
 │   ├── test_dofnet.py               结构、特征、前后向、标准化、权重恢复
 │   ├── data_fixture.py             合成数据测试夹具
 │   ├── test_genimage.py             目录、标签、去重、防泄漏、变换和采样
+│   ├── test_zero_byte_exclusions.py  空图片排除、审计、恢复保护与缓存策略
 │   ├── test_statistics.py           统计量参考计算、训练划分与来源绑定
 │   └── test_training.py             调度、累积、选模、恢复和 worker 复现
 ├── scripts/
@@ -174,7 +178,9 @@ python -m scripts.inspect_model --config configs/default.yaml --device cuda --ba
 
 该 CUDA 命令测量的是 FP32 模型检查。2026-12-12 用户实测：52 项单元测试通过，batch 2 完整模型 FP32 CUDA 前后向通过；另调用现有训练器完成 BF16、batch 32 的两个随机数据 AdamW 更新，峰值已分配显存约 3.20 GiB。BF16 结果来自独立检查，不是该命令的 AMP 测量；真实数据训练和 GPU checkpoint 恢复尚未验证。脚本输出总参数、各顶层模块参数、全部中间尺寸、Conv2d/Linear MACs 与 FLOPs 估计、预热后前向耗时和 CUDA 峰值已分配显存。它不访问真实数据，也不执行训练循环。
 
-数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。当前服务器数据仍在迁移，尚未执行真实数据训练命令。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
+数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。2026-12-13 用户确认数据集迁移完成，GenImage 路径为 `/root/autodl-tmp/datasets/GenImage`；目录结构及 32 张抽样图片检查通过，全量索引、训练集统计量和真实数据训练尚未验证。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
+
+首次全量索引发现 17 张 0 字节图片，用户已确认对应保留压缩包条目也全部为 0 字节。默认配置现引用显式排除清单，只排除这 17 个仍为空的文件，并将路径、原因及大小记录到索引和划分的 `excluded_images`；其他坏图继续报错。清单修改后拒绝复用旧策略索引，文件恢复为非空时要求复核清单。原始图片不删除，详细处理规则见训练流程。
 
 ## 自动验证与提交范围
 

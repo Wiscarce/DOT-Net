@@ -46,6 +46,25 @@ def resolve_image(root: Path, relative: str) -> Path:
     return target
 
 
+def validate_zero_byte_exclusions(root: Path, generators: Iterable[str], exclusions: dict) -> None:
+    """Only explicitly listed, existing zero-byte images can be excluded."""
+    if not isinstance(exclusions, dict):
+        raise ValueError("Zero-byte exclusions must map relative image paths to reasons")
+    prefixes = tuple(f"{GENERATORS[g][0]}/{GENERATORS[g][1]}/{split}/{category}/"
+                     for g in generators for split in ("train", "val") for category in CLASS_TO_IDX)
+    for relative, reason in exclusions.items():
+        if not isinstance(relative, str) or not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Zero-byte exclusions require string paths and nonempty reasons")
+        path = resolve_image(root, relative)
+        if (PurePosixPath(relative).as_posix() != relative or not relative.startswith(prefixes)
+                or path.suffix.lower() not in EXTENSIONS):
+            raise ValueError(f"Exclusion is outside selected image directories: {relative}")
+        if not path.is_file():
+            raise FileNotFoundError(f"Excluded image is missing: {path}")
+        if path.stat().st_size != 0:
+            raise ValueError(f"Excluded image is no longer zero bytes; review the exclusion: {path}")
+
+
 def pixel_digest(image: Image.Image) -> str:
     """RGB decoded content hash: same pixels in differently encoded files deduplicate."""
     return hashlib.sha256(str(image.size).encode("ascii") + image.tobytes()).hexdigest()
@@ -104,7 +123,8 @@ class HashTree:
 
 
 def build_index(root: Path, generators: Iterable[str] = GENERATORS,
-                hamming_threshold: int = 4, source_groups: Optional[Dict[str, str]] = None) -> dict:
+                hamming_threshold: int = 4, source_groups: Optional[Dict[str, str]] = None,
+                zero_byte_exclusions: Optional[Dict[str, str]] = None) -> dict:
     """Scan original files without moving/deleting any image. Fail on unreadable files."""
     generators = list(generators)
     if not generators or len(set(generators)) != len(generators) or set(generators) - GENERATORS.keys():
@@ -112,7 +132,10 @@ def build_index(root: Path, generators: Iterable[str] = GENERATORS,
     if not isinstance(hamming_threshold, int) or not 0 <= hamming_threshold <= 8:
         raise ValueError("phash Hamming threshold must be an integer in [0,8]")
     root = Path(root).resolve()
+    exclusions = {} if zero_byte_exclusions is None else zero_byte_exclusions
+    validate_zero_byte_exclusions(root, generators, exclusions)
     records = []
+    excluded = []
     for generator in generators:
         directory, internal = GENERATORS[generator]
         for split in ("train", "val"):
@@ -123,9 +146,17 @@ def build_index(root: Path, generators: Iterable[str] = GENERATORS,
                 files = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in EXTENSIONS)
                 if not files:
                     raise ValueError(f"No supported images: {folder}")
+                usable = 0
                 for path in files:
                     relative = path.relative_to(root).as_posix()
                     resolve_image(root, relative)
+                    if relative in exclusions:
+                        if path.stat().st_size != 0:
+                            raise ValueError(f"Excluded image is no longer zero bytes: {path}")
+                        excluded.append({"path": relative, "generator": generator, "label": label,
+                                         "official_split": split, "size_bytes": 0,
+                                         "reason": exclusions[relative]})
+                        continue
                     md5 = hashlib.md5()
                     with path.open("rb") as stream:
                         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -141,9 +172,14 @@ def build_index(root: Path, generators: Iterable[str] = GENERATORS,
                     except (OSError, ValueError) as error:
                         raise ValueError(f"Unreadable image {path}: {error}") from error
                     records.append(record)
+                    usable += 1
+                if usable == 0:
+                    raise ValueError(f"No usable images after zero-byte exclusions: {folder}")
         print(f"Indexed {generator}: {len(records)} cumulative images", flush=True)
     source_groups = source_groups or {}
-    if set(source_groups) - {r["path"] for r in records}:
+    if set(exclusions) != {r["path"] for r in excluded}:
+        raise ValueError("Not all zero-byte exclusions were encountered during indexing")
+    if set(source_groups) - {r["path"] for r in records} - set(exclusions):
         raise ValueError("Source-group map contains paths outside the scanned index")
     parent = list(range(len(records)))
 
@@ -188,8 +224,9 @@ def build_index(root: Path, generators: Iterable[str] = GENERATORS,
         record["group"] = group_ids[find(i)]
     result = {"version": 1, "generators": generators,
               "grouping": {"exact": "MD5 files + SHA256 decoded RGB", "perceptual": "phash64_dct32",
-                           "hamming_threshold": hamming_threshold, "source_groups_sha256": digest(source_groups)},
-              "records": records}
+                           "hamming_threshold": hamming_threshold, "source_groups_sha256": digest(source_groups),
+                           "zero_byte_exclusions_sha256": digest(exclusions)},
+              "excluded_images": excluded, "records": records}
     result["fingerprint"] = digest(result)
     return result
 
@@ -241,6 +278,7 @@ def build_logo_manifest(index: dict, held_out: str, validation_fraction: float =
               "held_out": held_out, "seen_generators": seen, "split_seed": seed,
               "validation_fraction": validation_fraction, "index_fingerprint": index["fingerprint"],
               "grouping": index["grouping"], "class_to_idx": CLASS_TO_IDX,
+              "excluded_images": index.get("excluded_images", []),
               "removed_exact_training_duplicates": len(candidates) - len(unique), "splits": splits}
     result["fingerprint"] = digest(result)
     validate_manifest(result)

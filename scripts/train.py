@@ -36,7 +36,8 @@ def synthetic_smoke(config: dict, output: Path) -> dict:
         overrides = config["smoke"]
         for name in ("epochs", "batch_size", "evaluation_batch_size", "accumulation_steps", "warmup_epochs", "mixed_precision"):
             resolved["training"][name] = overrides[name]
-        resolved["data"].update(genimage_root=str(work / "GenImage"), num_workers=0, pin_memory=False)
+        resolved["data"].update(genimage_root=str(work / "GenImage"), num_workers=0, pin_memory=False,
+                               zero_byte_exclusions_file=None)
         resolved["paths"].update(checkpoint_dir=str(work / "checkpoints"), log_dir=str(work / "logs"))
         create_synthetic_genimage(Path(resolved["data"]["genimage_root"]), overrides["seed"])
         data = resolved["data"]

@@ -6,6 +6,14 @@
 
 入口 `python -m scripts.prepare_genimage --config configs/default.yaml`，读取环境文档列出的八个目录，识别 `train/{nature,ai}` 和 `val/{nature,ai}`，固定 nature=0、ai=1。路径只来自配置，数据清单使用相对路径，不移动、删除或重新复制原数据。空类别目录、不可读图片和冲突标签直接报错；不静默丢弃。
 
+2026-12-13 用户在服务器发现 17 个 0 字节图片，并使用 7zz 核对全部对应保留归档条目也为 0 字节（ADM 6、BigGAN 4、Midjourney 3、SD1.4 3、GLIDE 1，均为官方 train/ai）。当前默认 `data.zero_byte_exclusions_file` 指向 [显式排除清单](../configs/genimage_zero_byte_exclusions.json)，路径相对于 GenImage 根目录，每项含核验原因。该清单来自用户贴回的审计结果；程序运行时确认磁盘文件仍为 0 字节，不自行重新审计压缩包。
+
+只排除清单命中的现存空文件，保留原文件；未列出的空文件或其他坏图仍报错。清单路径缺失、越界、属于未选择的生成器，或文件已恢复为非空时均停止，要求复核清单；排除后某个类别目录没有可用图片也会停止。索引与 LOGO manifest 均保存 `excluded_images`（路径、生成器、标签、官方 split、大小及原因），索引 grouping 还保存清单指纹。缓存策略不匹配时明确要求使用新索引路径或 `--reindex`，不会悄悄复用旧排除规则。命令摘要增加 `excluded_zero_byte_images`，本实例预期为 17。
+
+17 是全量索引排除数，不等于当前 fold 的训练样本减少数：默认 ADM 留出时，6 张 ADM 官方 train 图片本来就不进入训练/验证候选，其余 11 张影响已见生成器候选；最终划分数量还取决于去重和按组划分。合成 smoke 不使用真实数据排除清单。配置文件和清单均以项目根目录为工作目录解析。
+
+本次排除支持已在本地 Python 3.11.15 / PyTorch 2.2.2 CPU 验证：58 项单元测试通过（含 6 项排除与缓存回归测试），完整 DOF-Net 的合成训练与 checkpoint 恢复检查通过，摘要位于本地 `outputs/validation/zero_byte_exclusions_smoke/summary.json`。模型源码未修改；用户需同步服务器后重跑真实全量索引，不能将本地夹具验证视为真实数据扫描已通过。
+
 索引保存文件 MD5、解码后 RGB 像素 SHA-256 和真实图像的 64-bit 感知哈希。感知哈希采用 32×32 灰度 DCT 的左上 8×8，按排除 DC 后的中位数二值化；BK-tree 按 Hamming 距离查询，连通分量统一分组。可选 `data.source_groups_file` 是 JSON 映射 `{数据根目录相对图片路径: 来源组ID}`，可将同原图/提示词等记录合入同组。仅凭哈希无法证明来源完全独立；没有来源元数据时不声称已完成语义级来源排查。
 
 每个 LOGO fold：
