@@ -16,7 +16,7 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from datasets.genimage import GenImageDataset, balanced_weights
-from datasets.manifest import CLASS_TO_IDX, digest, validate_manifest, write_json
+from datasets.manifest import CLASS_TO_IDX, digest, validate_experiment_config, validate_manifest, write_json
 from engine.metrics import binary_metrics
 from engine.statistics import config_with_statistics
 from models import DOFNet
@@ -159,13 +159,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
     Synthetic limits are allowed only in a run labelled synthetic_smoke.
     """
     validate_manifest(manifest)
-    if (config["data"]["held_out_generator"] != manifest["held_out"]
-            or set(config["data"]["generators"]) != set(manifest["seen_generators"]) | {manifest["held_out"]}
-            or config["data"]["split_seed"] != manifest["split_seed"]
-            or config["data"]["validation_fraction"] != manifest["validation_fraction"]
-            or config["data"]["perceptual_hamming_threshold"] != manifest["grouping"]["hamming_threshold"]
-            or config["data"]["class_to_idx"] != CLASS_TO_IDX):
-        raise ValueError("Configured fold/generators/class mapping do not match the manifest")
+    validate_experiment_config(config, manifest)
     resolved = config_with_statistics(config, manifest, statistics)
     settings = resolved["training"]
     if settings["deterministic"]:
@@ -209,7 +203,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     # This API exists in both the checked local torch 2.2 and target torch 2.5.
     scaler = torch.cuda.amp.GradScaler(enabled=device.type == "cuda" and precision == "fp16")
-    run_name = f"{manifest['held_out']}_seed{settings['random_seed']}"
+    run_name = f"{manifest.get('experiment_id', manifest.get('held_out'))}_seed{settings['random_seed']}"
     checkpoint_dir = Path(resolved["paths"]["checkpoint_dir"]) / run_name
     log_dir = Path(resolved["paths"]["log_dir"]) / run_name
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -237,7 +231,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
         "manifest_fingerprint": manifest["fingerprint"], "statistics_fingerprint": statistics["fingerprint"],
         "normalization_enabled": True, "torch": torch.__version__, "python": platform.python_version(),
         "device": str(device), "cuda_build": torch.version.cuda, "selection_split": "validation",
-        "selection_metric": "ap", "test_split_used": False})
+        "selection_metric": "ap", "test_split_used": False, "protocol": manifest["protocol"]})
     for epoch in range(start, epochs):
         if stop_after_epoch is not None and epoch >= stop_after_epoch:
             break

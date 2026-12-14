@@ -71,13 +71,13 @@ class TestZeroByteExclusions(unittest.TestCase):
             build_index(self.root, zero_byte_exclusions=exclusions)
 
     def test_cli_cache_rejects_changed_policy_and_restored_file(self) -> None:
-        config = load_config()
+        config = load_config(Path(__file__).resolve().parents[1] / "configs" / "logo.yaml")
         exclusions_path = self.work / "exclusions.json"
         exclusions_path.write_text(json.dumps(self.exclusions), encoding="utf-8")
         config["data"].update(genimage_root=str(self.root),
                               index_path=str(self.work / "index.json"),
                               manifest_path=str(self.work / "ADM.json"),
-                              zero_byte_exclusions_file=str(exclusions_path))
+                              zero_byte_exclusions_file=str(exclusions_path), require_existing_index=False)
         config_path = self.work / "config.yaml"
         config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
 

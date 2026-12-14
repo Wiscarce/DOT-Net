@@ -1,14 +1,18 @@
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
+import yaml
 from PIL import Image
 
 from datasets.genimage import GenImageDataset, ImageTransform, balanced_weights
 from datasets.manifest import build_index, build_logo_manifest, digest, phash64, resolve_image, validate_manifest
+from scripts.prepare_genimage import main as prepare_main
 from tests.data_fixture import fixture
 from tests.helpers import configure_test_runtime
 
@@ -62,6 +66,61 @@ class TestGenImage(unittest.TestCase):
         self.assertEqual(len(manifest["splits"]["train"]) + len(manifest["splits"]["validation"]), 56)
         original = [r for rows in manifest["splits"].values() for r in rows if r["pixels_sha256"] == source["pixels_sha256"]][0]
         self.assertEqual(len(original["aliases"]), 2)
+
+    def test_reviewed_overlap_preserves_test_and_filters_before_dedup(self) -> None:
+        index = copy.deepcopy(self.index)
+        test = next(r for r in index["records"] if r["generator"] == "ADM"
+                    and r["official_split"] == "val" and r["label"] == 0)
+        exact, near = [r for r in index["records"] if r["generator"] == "BigGAN"
+                       and r["official_split"] == "train" and r["label"] == 0][:2]
+        exact.update(group=test["group"], pixels_sha256=test["pixels_sha256"])
+        near.update(group=test["group"])
+        alias = dict(exact, path=exact["path"].replace("sample_0", "copy_0"))
+        index["records"].append(alias)
+        index["fingerprint"] = digest({k: v for k, v in index.items() if k != "fingerprint"})
+        original = copy.deepcopy(index)
+        with self.assertRaisesRegex(ValueError, "Official train/test group conflict"):
+            build_logo_manifest(index, "ADM")
+        manifest = build_logo_manifest(index, "ADM", exclude_overlap_from_seen=True)
+        self.assertEqual(index, original)
+        self.assertEqual(manifest["index_fingerprint"], original["fingerprint"])
+        self.assertEqual(manifest["splits"]["test"], self.manifest["splits"]["test"])
+        audit = manifest["test_overlap_audit"]
+        self.assertEqual((audit["overlap_groups"], audit["exact_pixels"], audit["group_only"]), (1, 2, 1))
+        self.assertEqual((audit["candidate_records"], audit["remaining_before_dedup"]), (57, 54))
+        self.assertEqual(manifest["removed_exact_training_duplicates"], 0)
+        self.assertEqual({r["path"]: r["reason"] for r in audit["excluded"]},
+                         {exact["path"]: "exact_pixels", alias["path"]: "exact_pixels", near["path"]: "group_only"})
+        remaining = [r for name in ("train", "validation") for r in manifest["splits"][name]]
+        self.assertEqual(len(remaining), 54)
+        self.assertNotIn(test["group"], {r["group"] for r in remaining})
+        self.assertEqual(manifest, build_logo_manifest(index, "ADM", exclude_overlap_from_seen=True))
+
+    def test_overlap_cli_only_reuses_a_verified_index(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            config = copy.deepcopy(self.config)
+            path, output = folder / "index.json", folder / "ADM.json"
+            config["data"].update(index_path=str(path), manifest_path=str(output), zero_byte_exclusions_file=None, require_existing_index=False)
+            settings = folder / "config.yaml"
+            settings.write_text(yaml.safe_dump(config), encoding="utf-8")
+            args = ["prepare_genimage", "--config", str(settings), "--exclude-overlap-from-seen"]
+            with patch("sys.argv", args), patch("scripts.prepare_genimage.build_index") as scan:
+                with patch("sys.stderr"), self.assertRaises(SystemExit):
+                    prepare_main()
+                broken = dict(self.index, fingerprint="invalid")
+                path.write_text(json.dumps(broken), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Index fingerprint mismatch"):
+                    prepare_main()
+                self.assertFalse(output.exists())
+                source = json.dumps(self.index)
+                path.write_text(source, encoding="utf-8")
+                prepare_main()
+                scan.assert_not_called()
+            self.assertEqual(path.read_text(encoding="utf-8"), source)
+            manifest = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["splits"], self.manifest["splits"])
+            self.assertEqual(manifest["test_overlap_audit"]["excluded_records"], 0)
 
     def test_balancing_weights_account_for_shared_real_images(self) -> None:
         rows = [{"label": 0, "generators": ["a", "b"]},

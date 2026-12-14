@@ -8,7 +8,7 @@ from scripts.synthetic_data import create_synthetic_genimage
 
 
 def fixture(root: Path) -> tuple:
-    config = load_config()
+    config = load_config(Path(__file__).resolve().parents[1] / "configs" / "logo.yaml")
     config["data"]["genimage_root"] = str(root / "GenImage")
     config["data"]["num_workers"] = 0
     create_synthetic_genimage(Path(config["data"]["genimage_root"]))

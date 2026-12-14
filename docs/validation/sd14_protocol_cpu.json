@@ -1,0 +1,58 @@
+{
+  "single_source_smoke": {
+    "device": "cpu",
+    "torch": "2.2.2",
+    "model_parameters": 22883139,
+    "split_sizes": {
+      "train": 6,
+      "validation": 2
+    },
+    "statistics_sample_count": 6,
+    "checkpoint_resume_completed": true,
+    "test_generators": [
+      "ADM",
+      "BigGAN",
+      "Midjourney",
+      "VQDM",
+      "GLIDE",
+      "SD1.4",
+      "SD1.5",
+      "Wukong"
+    ],
+    "test_samples": {
+      "ADM": 4,
+      "BigGAN": 4,
+      "Midjourney": 4,
+      "VQDM": 4,
+      "GLIDE": 4,
+      "SD1.4": 4,
+      "SD1.5": 4,
+      "Wukong": 4
+    },
+    "synthetic_only": true
+  },
+  "logo_protocol_smoke": {
+    "device": "cpu",
+    "torch": "2.2.2",
+    "model_parameters": 22883139,
+    "split_sizes": {
+      "train": 42,
+      "validation": 14,
+      "test": 4
+    },
+    "statistics_sample_count": 42,
+    "checkpoint_resume_completed": true,
+    "test_generators": [
+      "ADM"
+    ],
+    "test_samples": {
+      "ADM": 4
+    },
+    "synthetic_only": true
+  },
+  "unit_tests": {
+    "passed": 65,
+    "python": "3.11.15",
+    "torch": "2.2.2 CPU"
+  }
+}

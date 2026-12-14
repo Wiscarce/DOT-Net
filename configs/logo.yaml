@@ -1,0 +1,104 @@
+# Architecture values are fixed by DOF-Net V2.0; no pretrained weights.
+model:
+  input_channels: 3
+  input_resolution: 256
+  wavelet:
+    type: haar
+    levels: 1
+    boundary: reject_odd
+  pixel_mapping:
+    scale: 256
+    decimals: 2
+    compute_dtype: float64
+  wdrm:
+    kernel_size: 3
+    padding: reflect
+    embedding_channels: 16
+    out_channels: 32
+    norm_groups: 8
+    eps: 1.0e-6
+  backbone:
+    name: resnet18
+    pretrained: false
+    stem_kernel_size: 3
+    stem_stride: 1
+    maxpool: false
+    feature_dim: 512
+  classifier:
+    hidden_dim: 512
+    dropout: 0.3
+    num_classes: 2
+normalization:
+  # Disabled ONLY for random-input smoke tests. Enable and supply statistics
+  # fitted on the training split before any real dataset training/evaluation.
+  enabled: false
+  eps: 1.0e-6
+  low_mean: null  # 3 values AFTER Pixel Mapping(LL/2)
+  low_std: null
+  high_mean: null  # 9 values: LH RGB, HL RGB, HH RGB, BEFORE WDRM
+  high_std: null
+training:
+  batch_size: 32
+  epochs: 30
+  optimizer: AdamW
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-4
+  scheduler: cosine
+  warmup_epochs: 2
+  loss: cross_entropy
+  mixed_precision: bf16  # Check allocated server GPU support before use.
+  early_stopping_patience: 5
+  selection_metric: validation_ap
+  random_seed: 42
+  seeds: [42, 123, 2026]
+  evaluation_batch_size: 32
+  accumulation_steps: 1
+  samples_per_epoch: null  # Default: number of unique training images, replacement sampling.
+  cpu_threads: 4
+  deterministic: true
+data:
+  genimage_root: /root/autodl-tmp/datasets/GenImage
+  forensynths_root: null  # Not recorded; verify on server.
+  dda_coco_root: null
+  class_to_idx: {nature: 0, ai: 1}
+  generators: [ADM, BigGAN, Midjourney, VQDM, GLIDE, SD1.4, SD1.5, Wukong]
+  protocol: logo
+  held_out_generator: ADM
+  require_existing_index: true
+  exclude_test_overlap: true
+  validation_fraction: 0.1
+  split_seed: 42
+  perceptual_hamming_threshold: 4
+  source_groups_file: null  # Optional JSON: dataset-relative path -> source group ID.
+  zero_byte_exclusions_file: configs/genimage_zero_byte_exclusions.json
+  index_path: outputs/manifests/genimage_index.json
+  manifest_path: outputs/manifests/logo/ADM.json
+  statistics_path: outputs/statistics/logo/ADM.json
+  num_workers: 0
+  pin_memory: false
+  verify_content: true
+  statistics_batch_size: 2
+  preprocessing:
+    resize_shorter: 256
+    crop_size: 256
+    interpolation: bicubic  # Engineering choice; plan does not specify interpolation.
+    horizontal_flip_probability: 0.5
+paths:
+  checkpoint_dir: outputs/checkpoints/logo
+  log_dir: outputs/logs/logo
+inspection:
+  batch_size: 2
+  warmup: 1
+  repeats: 3
+  cpu_threads: 4
+smoke:
+  # Explicitly synthetic diagnostic overrides; never applied to real training.
+  seed: 2026
+  epochs: 2
+  batch_size: 2
+  evaluation_batch_size: 4
+  accumulation_steps: 2
+  warmup_epochs: 0
+  mixed_precision: fp32
+  max_train_batches: 2
+  max_validation_batches: null

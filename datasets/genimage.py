@@ -43,10 +43,12 @@ class ImageTransform:
 class GenImageDataset(Dataset):
     def __init__(self, root: Path, manifest: dict, split: str, preprocessing: dict,
                  training: bool = False, seed: int = 42, verify_content: bool = True) -> None:
-        if split not in ("train", "validation", "test") or (training and split != "train"):
+        test_generator = split[5:] if split.startswith("test/") else None
+        valid = split in manifest["splits"] or test_generator in manifest.get("tests", {})
+        if not valid or (training and split != "train"):
             raise ValueError("Augmentation is restricted to the training split")
         self.root, self.manifest, self.split = Path(root), manifest, split
-        self.records = manifest["splits"][split]
+        self.records = manifest["tests"][test_generator] if test_generator is not None else manifest["splits"][split]
         self.transform = ImageTransform(preprocessing, training, seed)
         self.verify_content = verify_content
 

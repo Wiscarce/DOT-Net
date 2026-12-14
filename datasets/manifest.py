@@ -1,4 +1,4 @@
-"""Read-only GenImage indexing and group-disjoint LOGO split construction."""
+"""Read-only GenImage indexing, single-source and supplementary LOGO protocols."""
 
 import hashlib
 import json
@@ -242,7 +242,9 @@ def collapse_duplicates(records: list) -> list:
     return list(grouped.values())
 
 
-def build_logo_manifest(index: dict, held_out: str, validation_fraction: float = .1, seed: int = 42) -> dict:
+def build_logo_manifest(index: dict, held_out: str, validation_fraction: float = .1, seed: int = 42,
+                        *, exclude_overlap_from_seen: bool = False) -> dict:
+    """Keep the held-out test pool fixed. Only opt in to filtering after reviewing conflicts."""
     if index.get("fingerprint") != digest({k: v for k, v in index.items() if k != "fingerprint"}):
         raise ValueError("Index fingerprint mismatch")
     if held_out not in index["generators"] or len(index["generators"]) < 2:
@@ -252,10 +254,24 @@ def build_logo_manifest(index: dict, held_out: str, validation_fraction: float =
     seen = sorted(set(index["generators"]) - {held_out})
     candidates = [r for r in index["records"] if r["generator"] in seen and r["official_split"] == "train"]
     tests = [r for r in index["records"] if r["generator"] == held_out and r["official_split"] == "val"]
-    overlaps = {r["group"] for r in candidates} & {r["group"] for r in tests}
-    if overlaps:
-        paths = [r["path"] for r in candidates + tests if r["group"] in overlaps]
-        raise ValueError(f"Official train/test group conflict; inspect duplicates/source groups before proceeding: {paths[:10]}")
+    test_groups = {r["group"] for r in tests}
+    conflicts = [r for r in candidates if r["group"] in test_groups]
+    if conflicts and not exclude_overlap_from_seen:
+        paths = [r["path"] for r in conflicts[:10]]
+        raise ValueError(f"Official train/test group conflict; inspect duplicates/source groups before proceeding: {paths}")
+    if exclude_overlap_from_seen:
+        test_pixels = {r["pixels_sha256"] for r in tests}
+        excluded = [{"path": r["path"], "generator": r["generator"], "label": r["label"],
+                     "group": r["group"], "pixels_sha256": r["pixels_sha256"],
+                     "reason": "exact_pixels" if r["pixels_sha256"] in test_pixels else "group_only"}
+                    for r in conflicts]
+        exact = sum(r["reason"] == "exact_pixels" for r in excluded)
+        audit = {"policy": "exclude_overlap_from_seen", "candidate_records": len(candidates),
+                 "test_records_before_dedup": len(tests),
+                 "overlap_groups": len({r["group"] for r in conflicts}),
+                 "excluded_records": len(excluded), "exact_pixels": exact, "group_only": len(excluded) - exact,
+                 "remaining_before_dedup": len(candidates) - len(excluded), "excluded": excluded}
+        candidates = [r for r in candidates if r["group"] not in test_groups]
     unique = collapse_duplicates(candidates)
     val_groups = set()
     for generator in seen:
@@ -280,12 +296,17 @@ def build_logo_manifest(index: dict, held_out: str, validation_fraction: float =
               "grouping": index["grouping"], "class_to_idx": CLASS_TO_IDX,
               "excluded_images": index.get("excluded_images", []),
               "removed_exact_training_duplicates": len(candidates) - len(unique), "splits": splits}
+    if exclude_overlap_from_seen:
+        result["test_overlap_audit"] = audit
     result["fingerprint"] = digest(result)
     validate_manifest(result)
     return result
 
 
 def validate_manifest(manifest: dict) -> None:
+    if manifest.get("protocol") == "single_source":
+        validate_single_source_manifest(manifest)
+        return
     unsigned = {k: v for k, v in manifest.items() if k != "fingerprint"}
     if digest(unsigned) != manifest.get("fingerprint") or manifest.get("class_to_idx") != CLASS_TO_IDX:
         raise ValueError("Manifest fingerprint or class mapping mismatch")
@@ -313,3 +334,123 @@ def load_manifest(path: Path) -> dict:
     manifest = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     validate_manifest(manifest)
     return manifest
+
+
+def build_single_source_manifest(index: dict, training_generator: str = "SD1.4",
+                                 validation_fraction: float = .1, seed: int = 42,
+                                 evaluation_generators: Optional[list] = None) -> dict:
+    """Freeze source-only fitting splits against the union of all evaluation groups."""
+    if index.get("fingerprint") != digest({k: v for k, v in index.items() if k != "fingerprint"}):
+        raise ValueError("Index fingerprint mismatch")
+    evaluation = list(index["generators"]) if evaluation_generators is None else list(evaluation_generators)
+    if (training_generator not in index["generators"] or not evaluation
+            or len(set(evaluation)) != len(evaluation) or set(evaluation) - set(index["generators"])
+            or training_generator not in evaluation):
+        raise ValueError("Select an indexed source and unique evaluation generators including the source")
+    if not math.isfinite(validation_fraction) or not 0 < validation_fraction < 1:
+        raise ValueError("validation_fraction must be in (0,1)")
+    candidates = [r for r in index["records"]
+                  if r["generator"] == training_generator and r["official_split"] == "train"]
+    pools = {g: [] for g in evaluation}
+    for row in index["records"]:
+        if row["generator"] in pools and row["official_split"] == "val":
+            pools[row["generator"]].append(row)
+    test_groups, test_pixels = set(), set()
+    for rows in pools.values():
+        test_groups.update(r["group"] for r in rows)
+        test_pixels.update(r["pixels_sha256"] for r in rows)
+    excluded = []
+    retained = []
+    for row in candidates:
+        if row["group"] in test_groups or row["pixels_sha256"] in test_pixels:
+            excluded.append(dict(row, reason="exact_pixels" if row["pixels_sha256"] in test_pixels else "group_only"))
+        else:
+            retained.append(row)
+    unique = collapse_duplicates(retained)
+    val_groups = set()
+    for label in (0, 1):
+        groups = {r["group"] for r in unique if r["label"] == label}
+        if len(groups) < 2:
+            raise ValueError(f"Need >=2 independent source groups for label={label}")
+        ordered = sorted(groups, key=lambda group: digest([seed, group]))
+        count = max(1, min(len(ordered) - 1, round(len(ordered) * validation_fraction)))
+        val_groups.update(ordered[:count])
+    exact = sum(r["reason"] == "exact_pixels" for r in excluded)
+    manifest = {
+        "version": 2, "protocol": "single_source", "training_generator": training_generator,
+        "seen_generators": [training_generator], "evaluation_generators": evaluation,
+        "experiment_id": f"{training_generator.replace('.', '').lower()}_single_source",
+        "split_seed": seed, "validation_fraction": validation_fraction,
+        "index_fingerprint": index["fingerprint"], "grouping": index["grouping"],
+        "class_to_idx": CLASS_TO_IDX, "excluded_images": index.get("excluded_images", []),
+        "test_overlap_audit": {
+            "policy": "exclude_source_candidates_against_all_test_groups",
+            "candidate_records": len(candidates), "excluded_records": len(excluded),
+            "exact_pixels": exact, "group_only": len(excluded) - exact,
+            "overlap_groups": len({r["group"] for r in excluded}),
+            "remaining_before_dedup": len(retained), "excluded": excluded},
+        "removed_exact_training_duplicates": len(retained) - len(unique),
+        "splits": {"train": [r for r in unique if r["group"] not in val_groups],
+                   "validation": [r for r in unique if r["group"] in val_groups]},
+        "tests": {g: collapse_duplicates(rows) for g, rows in pools.items()},
+        "test_records_before_dedup": {g: len(rows) for g, rows in pools.items()},
+    }
+    manifest["fingerprint"] = digest(manifest)
+    validate_manifest(manifest)
+    return manifest
+
+
+def validate_single_source_manifest(manifest: dict) -> None:
+    if (manifest.get("fingerprint") != digest({k: v for k, v in manifest.items() if k != "fingerprint"})
+            or manifest.get("class_to_idx") != CLASS_TO_IDX):
+        raise ValueError("Manifest fingerprint or class mapping mismatch")
+    source, evaluation = manifest["training_generator"], manifest["evaluation_generators"]
+    if (source not in GENERATORS or manifest["seen_generators"] != [source] or source not in evaluation
+            or len(set(evaluation)) != len(evaluation) or set(evaluation) - GENERATORS.keys()
+            or set(manifest["tests"]) != set(evaluation) or set(manifest["splits"]) != {"train", "validation"}):
+        raise ValueError("Invalid single-source generator/split identity")
+    fitted_groups, fitted_pixels, fitted_paths = set(), set(), set()
+    def identifiers(rows):
+        if not rows or {r["label"] for r in rows} != {0, 1}:
+            raise ValueError("Every split/test generator must contain both classes")
+        return ({r["group"] for r in rows}, {r["pixels_sha256"] for r in rows},
+                {p for r in rows for p in r.get("aliases", [r["path"]])})
+    for name in ("train", "validation"):
+        rows = manifest["splits"][name]
+        groups, pixels, paths = identifiers(rows)
+        if groups & fitted_groups or pixels & fitted_pixels or paths & fitted_paths:
+            raise ValueError("Data leakage between training and validation")
+        if any(r["official_split"] != "train" or r["generator"] != source
+               or r["generators"] != [source] for r in rows):
+            raise ValueError("Single-source fitting splits must use source official train only")
+        fitted_groups.update(groups)
+        fitted_pixels.update(pixels)
+        fitted_paths.update(paths)
+    # Shared samples between different official test subsets are permitted.
+    for generator, rows in manifest["tests"].items():
+        groups, pixels, paths = identifiers(rows)
+        if groups & fitted_groups or pixels & fitted_pixels or paths & fitted_paths:
+            raise ValueError("Data leakage between fitting splits and evaluation generators")
+        if any(r["official_split"] != "val" or r["generator"] != generator
+               or r["generators"] != [generator] for r in rows):
+            raise ValueError("Tests must use the corresponding generator official val only")
+
+
+def validate_experiment_config(config: dict, manifest: dict) -> None:
+    data = config["data"]
+    single = data.get("protocol", "logo") == "single_source"
+    if single:
+        identity = (manifest.get("protocol") == "single_source"
+                    and data["training_generator"] == manifest.get("training_generator")
+                    and data["evaluation_generators"] == manifest.get("evaluation_generators")
+                    and set(data["generators"]) == set(manifest.get("evaluation_generators", [])))
+    else:
+        identity = (data.get("protocol", "logo") == "logo"
+                    and manifest.get("protocol") == "logo_seen_train_group_validation_heldout_official_val_test"
+                    and data["held_out_generator"] == manifest.get("held_out")
+                    and set(data["generators"]) == set(manifest["seen_generators"]) | {manifest["held_out"]})
+    if (not identity or data["split_seed"] != manifest["split_seed"]
+            or data["validation_fraction"] != manifest["validation_fraction"]
+            or data["perceptual_hamming_threshold"] != manifest["grouping"]["hamming_threshold"]
+            or data["class_to_idx"] != CLASS_TO_IDX):
+        raise ValueError("Configured protocol/fold/generators/class mapping do not match the manifest")
