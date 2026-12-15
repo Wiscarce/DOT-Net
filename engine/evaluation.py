@@ -8,12 +8,15 @@ import torch
 from datasets.genimage import GenImageDataset
 from datasets.manifest import digest, validate_experiment_config, validate_manifest
 from engine.statistics import config_with_statistics
+from engine.runtime import RuntimeOptions
 from engine.trainer import evaluate, make_loader, seed_everything
 from models import DOFNet
 
 
 def evaluate_checkpoint(config: dict, manifest: dict, checkpoint: Path,
-                        device_name: str = "cpu", model_factory=DOFNet) -> dict:
+                        device_name: str = "cpu", model_factory=DOFNet,
+                        runtime: RuntimeOptions = None) -> dict:
+    runtime = runtime or RuntimeOptions()
     validate_manifest(manifest)
     validate_experiment_config(config, manifest)
     # Training checkpoints contain RNG state. Use checkpoints from a trusted run.
@@ -51,7 +54,8 @@ def evaluate_checkpoint(config: dict, manifest: dict, checkpoint: Path,
         dataset = GenImageDataset(Path(config["data"]["genimage_root"]), manifest, split,
                                   resolved["data"]["preprocessing"],
                                   verify_content=config["data"]["verify_content"])
-        results[generator] = evaluate(model, make_loader(dataset, resolved, 0, False), device, precision)
+        results[generator] = evaluate(model, make_loader(dataset, resolved, 0, False, runtime), device, precision,
+                                      progress_every=runtime.progress_every)
     keys = ("acc", "ap", "auc", "balanced_accuracy", "real_acc", "fake_acc")
     def macro(generators):
         return {key: sum(results[g][key] for g in generators) / len(generators) for key in keys} if generators else None
@@ -62,4 +66,5 @@ def evaluate_checkpoint(config: dict, manifest: dict, checkpoint: Path,
             "index_fingerprint": manifest["index_fingerprint"], "statistics_fingerprint": state["statistics_fingerprint"],
             "threshold": .5, "selection_split": "validation", "seen_generators": seen, "unseen_generators": unseen,
             "by_generator": results, "macro_all": macro(list(tests)), "macro_seen": macro(seen),
-            "macro_unseen": macro(unseen), "metric_scale": "0_to_1", "aggregation": "unweighted_generator_macro"}
+            "macro_unseen": macro(unseen), "metric_scale": "0_to_1", "aggregation": "unweighted_generator_macro",
+            "runtime_options": runtime.to_dict()}

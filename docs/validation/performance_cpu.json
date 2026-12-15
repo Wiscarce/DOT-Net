@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-15",
+  "device": "cpu",
+  "torch": "2.2.2",
+  "python": "3.11.15",
+  "unit_tests_passed": 70,
+  "unit_test_seconds": 51.687,
+  "legacy_reference_commit": "4b4c06a",
+  "full_model": "DOFNet",
+  "parameters": 22883139,
+  "comparison": "two AdamW updates, batch 2, FP32 random 0..255 RGB, same initial weights and Dropout seed",
+  "loss_and_history_equal": true,
+  "model_and_optimizer_state_bitwise_equal": true,
+  "gradient_check_host_scalar_reads": {
+    "before": 135,
+    "after": 1
+  },
+  "worker_change_resume_input_and_update_equal_on_cpu_fixture": true,
+  "full_model_synthetic_smoke": {
+    "single_source": {
+      "checkpoint_resume_completed": true,
+      "next_epoch": 2,
+      "independent_test_generators": 8
+    },
+    "logo": {
+      "checkpoint_resume_completed": true,
+      "next_epoch": 2,
+      "independent_test_generators": 1
+    },
+    "real_data_used": false
+  },
+  "cuda_tested": false,
+  "server_speedup_measured": false
+}

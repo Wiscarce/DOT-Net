@@ -17,6 +17,7 @@ from datasets.manifest import build_index, build_logo_manifest, build_single_sou
 from engine.statistics import fit_statistics
 from engine.evaluation import evaluate_checkpoint
 from engine.trainer import train_run
+from engine.runtime import add_runtime_arguments, runtime_from_arguments
 from models.config import DEFAULT_CONFIG, load_config
 from scripts.synthetic_data import create_synthetic_genimage
 
@@ -80,9 +81,13 @@ def main() -> None:
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--synthetic-smoke", action="store_true")
     parser.add_argument("--smoke-output", type=Path, default=Path("outputs/synthetic_smoke"))
+    add_runtime_arguments(parser)
     args = parser.parse_args()
+    runtime = runtime_from_arguments(args)
     config = load_config(args.config)
     if args.synthetic_smoke:
+        if args.num_workers is not None or args.pin_memory is not None or args.prefetch_factor != 2:
+            parser.error("Synthetic smoke owns its loader settings; use unit tests for worker equivalence")
         if args.resume is not None or args.device != "cpu":
             raise ValueError("Synthetic smoke manages its own CPU checkpoint restart")
         summary = synthetic_smoke(config, args.smoke_output)
@@ -91,7 +96,7 @@ def main() -> None:
     data = config["data"]
     manifest = load_manifest(Path(data["manifest_path"]))
     statistics = json.loads(Path(data["statistics_path"]).read_text(encoding="utf-8-sig"))
-    result = train_run(config, manifest, statistics, args.device, args.resume)
+    result = train_run(config, manifest, statistics, args.device, args.resume, runtime=runtime)
     print(json.dumps(result, indent=2))
 
 

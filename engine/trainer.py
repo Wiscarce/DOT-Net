@@ -6,6 +6,7 @@ import math
 import os
 import platform
 import random
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -18,6 +19,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from datasets.genimage import GenImageDataset, balanced_weights
 from datasets.manifest import CLASS_TO_IDX, digest, validate_experiment_config, validate_manifest, write_json
 from engine.metrics import binary_metrics
+from engine.runtime import BatchTimer, RuntimeOptions, make_grad_scaler
 from engine.statistics import config_with_statistics
 from models import DOFNet
 
@@ -34,7 +36,8 @@ def seed_everything(seed: int, deterministic: bool) -> None:
         torch.backends.cudnn.deterministic = deterministic
 
 
-def make_loader(dataset: GenImageDataset, config: dict, epoch: int, training: bool) -> DataLoader:
+def make_loader(dataset: GenImageDataset, config: dict, epoch: int, training: bool,
+                runtime: Optional[RuntimeOptions] = None) -> DataLoader:
     seed = config["training"]["random_seed"] + epoch
     generator = torch.Generator().manual_seed(seed)
     batch = config["training"]["batch_size"] if training else config["training"]["evaluation_batch_size"]
@@ -47,8 +50,7 @@ def make_loader(dataset: GenImageDataset, config: dict, epoch: int, training: bo
         count = config["training"]["samples_per_epoch"] or len(dataset)
         sampler = WeightedRandomSampler(weights, count, replacement=True, generator=generator)
     loader = DataLoader(dataset, batch_size=batch, sampler=sampler, shuffle=False,
-                        drop_last=training, num_workers=config["data"]["num_workers"],
-                        pin_memory=config["data"]["pin_memory"], persistent_workers=False,
+                        drop_last=training, **(runtime or RuntimeOptions()).loader_kwargs(config["data"]),
                         generator=torch.Generator().manual_seed(seed + 100_000))
     if len(loader) == 0:
         raise ValueError("No complete training batch; reduce batch_size or inspect the manifest")
@@ -64,19 +66,23 @@ def amp_context(device: torch.device, precision: str):
 
 def train_epoch(model: torch.nn.Module, loader: DataLoader, optimizer: torch.optim.Optimizer,
                 scaler, device: torch.device, precision: str, accumulation_steps: int,
-                max_batches: Optional[int] = None) -> dict:
+                max_batches: Optional[int] = None, progress_every: int = 0,
+                performance: Optional[dict] = None) -> dict:
     model.train()
-    consumed, steps, total_loss, group = 0, 0, 0., []
+    consumed, steps, group = 0, 0, []
+    total_loss = torch.zeros((), dtype=torch.float64, device=device)
     count = len(loader) if max_batches is None else min(len(loader), max_batches)
     if accumulation_steps < 1 or count < 1:
         raise ValueError("accumulation_steps and processed batch count must be positive")
+    timer = BatchTimer(loader, device, count)
+    non_blocking = device.type == "cuda" and loader.pin_memory
 
     def update(batches: list) -> None:
         nonlocal consumed, steps, total_loss
         optimizer.zero_grad(set_to_none=True)
         size = sum(len(batch["label"]) for batch in batches)
         for batch in batches:
-            x, y = batch["image"].to(device), batch["label"].to(device)
+            x, y = (batch[key].to(device, non_blocking=non_blocking) for key in ("image", "label"))
             with amp_context(device, precision):
                 logits = model(x)
                 loss_sum = F.cross_entropy(logits.float(), y, reduction="sum")
@@ -84,48 +90,76 @@ def train_epoch(model: torch.nn.Module, loader: DataLoader, optimizer: torch.opt
                 raise RuntimeError("Nonfinite training loss")
             scaler.scale(loss_sum / size).backward()
             consumed += len(y)
-            total_loss += loss_sum.detach().item()
+            total_loss.add_(loss_sum.detach().double())
         scaler.unscale_(optimizer)
-        for name, parameter in model.named_parameters():
-            if parameter.requires_grad and (parameter.grad is None or not torch.isfinite(parameter.grad).all()):
-                raise RuntimeError(f"Missing or nonfinite gradient: {name}")
+        check_gradients(model)
         scaler.step(optimizer)
         scaler.update()
         steps += 1
 
-    for i, batch in enumerate(loader):
-        if i >= count:
-            break
+    for i, batch in enumerate(timer):
         group.append(batch)
         if len(group) == accumulation_steps or i + 1 == count:
             update(group)
             group = []
-    return {"loss": total_loss / consumed, "samples": consumed, "optimizer_steps": steps,
+        if progress_every and ((i + 1) % progress_every == 0 or i + 1 == count):
+            print(json.dumps({"event": "train_progress", "batches": i + 1, "total_batches": count,
+                              "samples": consumed, **timer.snapshot(consumed)}), flush=True)
+    if performance is not None:
+        performance.update(timer.snapshot(consumed))
+    return {"loss": total_loss.item() / consumed, "samples": consumed, "optimizer_steps": steps,
             "batches": count, "nominal_effective_batch_size": loader.batch_size * accumulation_steps,
             "sampler_draws_per_epoch": len(loader.sampler),
             "drop_last_draws_per_epoch": len(loader.sampler) % loader.batch_size,
             "partial_epoch": count < len(loader)}
 
 
+def check_gradients(model: torch.nn.Module) -> None:
+    """Keep every-step finite checks, with one host synchronization on success."""
+    gradients = []
+    for name, parameter in model.named_parameters():
+        if parameter.requires_grad:
+            if parameter.grad is None:
+                raise RuntimeError(f"Missing or nonfinite gradient: {name}")
+            gradients.append((name, parameter.grad))
+    if gradients and not torch.stack([torch.isfinite(g).all() for _, g in gradients]).all():
+        # Synchronizing per parameter is needed only to diagnose a failing step.
+        names = [name for name, gradient in gradients if not torch.isfinite(gradient).all()]
+        raise RuntimeError(f"Missing or nonfinite gradient: {', '.join(names)}")
+
+
 @torch.no_grad()
 def evaluate(model: torch.nn.Module, loader: DataLoader, device: torch.device, precision: str,
-             max_batches: Optional[int] = None) -> dict:
+             max_batches: Optional[int] = None, progress_every: int = 0,
+             performance: Optional[dict] = None) -> dict:
     model.eval()
-    labels, scores, total_loss = [], [], 0.
-    for i, batch in enumerate(loader):
-        if max_batches is not None and i >= max_batches:
-            break
-        x, y = batch["image"].to(device), batch["label"].to(device)
+    labels, scores = [], []
+    total_loss = torch.zeros((), dtype=torch.float64, device=device)
+    count = len(loader) if max_batches is None else min(len(loader), max_batches)
+    if count < 1:
+        raise ValueError("Evaluation needs at least one batch")
+    timer = BatchTimer(loader, device, count)
+    non_blocking = device.type == "cuda" and loader.pin_memory
+    consumed = 0
+    for i, batch in enumerate(timer):
+        x, y = (batch[key].to(device, non_blocking=non_blocking) for key in ("image", "label"))
         with amp_context(device, precision):
             logits = model(x).float()
             loss = F.cross_entropy(logits, y, reduction="sum")
-        if not torch.isfinite(logits).all() or not torch.isfinite(loss):
+        if not (torch.isfinite(logits).all() & torch.isfinite(loss)):
             raise RuntimeError("Nonfinite evaluation outputs")
-        total_loss += loss.item()
-        labels.extend(y.cpu().tolist())
-        scores.extend(logits.softmax(1)[:, 1].cpu().tolist())
-    result = binary_metrics(labels, scores)
-    result["loss"] = total_loss / len(labels)
+        total_loss.add_(loss.detach().double())
+        # Only O(N) scalar labels/scores stay in memory, never image tensors.
+        labels.append(batch["label"])
+        scores.append(logits.softmax(1)[:, 1])
+        consumed += len(y)
+        if progress_every and ((i + 1) % progress_every == 0 or i + 1 == count):
+            print(json.dumps({"event": "validation_progress", "batches": i + 1, "total_batches": count,
+                              "samples": consumed, **timer.snapshot(consumed)}), flush=True)
+    result = binary_metrics(torch.cat(labels).tolist(), torch.cat(scores).cpu().tolist())
+    result["loss"] = total_loss.item() / consumed
+    if performance is not None:
+        performance.update(timer.snapshot(consumed))
     return result
 
 
@@ -152,7 +186,8 @@ def save_checkpoint(path: Path, state: dict) -> None:
 
 def train_run(config: dict, manifest: dict, statistics: dict, device_name: str = "cpu",
               resume: Optional[Path] = None, stop_after_epoch: Optional[int] = None,
-              run_kind: str = "training", model_factory: Callable = DOFNet) -> dict:
+              run_kind: str = "training", model_factory: Callable = DOFNet,
+              runtime: Optional[RuntimeOptions] = None) -> dict:
     """Run only when explicitly called; training/validation loaders never read test images.
 
     stop_after_epoch is an epoch-boundary interruption hook for smoke/restart tests.
@@ -162,6 +197,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
     validate_experiment_config(config, manifest)
     resolved = config_with_statistics(config, manifest, statistics)
     settings = resolved["training"]
+    runtime = runtime or RuntimeOptions()
     if settings["deterministic"]:
         # Process-local setting required by deterministic CUDA BLAS; no package
         # or persistent server/Conda environment is modified.
@@ -191,7 +227,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
                                 settings["random_seed"], resolved["data"]["verify_content"])
     validation_data = GenImageDataset(root, manifest, "validation", resolved["data"]["preprocessing"],
                                      verify_content=resolved["data"]["verify_content"])
-    validation_loader = make_loader(validation_data, resolved, 0, False)
+    validation_loader = make_loader(validation_data, resolved, 0, False, runtime)
     model = model_factory(resolved).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=settings["learning_rate"], weight_decay=settings["weight_decay"])
 
@@ -201,8 +237,7 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
         return .5 * (1 + math.cos(math.pi * min(epoch - warmup, epochs - warmup) / (epochs - warmup)))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    # This API exists in both the checked local torch 2.2 and target torch 2.5.
-    scaler = torch.cuda.amp.GradScaler(enabled=device.type == "cuda" and precision == "fp16")
+    scaler = make_grad_scaler(enabled=device.type == "cuda" and precision == "fp16")
     run_name = f"{manifest.get('experiment_id', manifest.get('held_out'))}_seed{settings['random_seed']}"
     checkpoint_dir = Path(resolved["paths"]["checkpoint_dir"]) / run_name
     log_dir = Path(resolved["paths"]["log_dir"]) / run_name
@@ -232,16 +267,23 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
         "normalization_enabled": True, "torch": torch.__version__, "python": platform.python_version(),
         "device": str(device), "cuda_build": torch.version.cuda, "selection_split": "validation",
         "selection_metric": "ap", "test_split_used": False, "protocol": manifest["protocol"]})
+    # Runtime tuning never changes the resolved experiment or its fingerprint.
+    with (log_dir / "runtime.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"start_epoch": start, "options": runtime.to_dict(),
+                                 "loader": {k: v for k, v in runtime.loader_kwargs(resolved["data"]).items()
+                                            if k != "worker_init_fn"}}) + "\n")
     for epoch in range(start, epochs):
         if stop_after_epoch is not None and epoch >= stop_after_epoch:
             break
         if bad_epochs >= settings["early_stopping_patience"]:
             break
-        loader = make_loader(train_data, resolved, epoch, True)
+        loader = make_loader(train_data, resolved, epoch, True, runtime)
         used_lr = optimizer.param_groups[0]["lr"]
+        train_performance, validation_performance = {}, {}
         train_result = train_epoch(model, loader, optimizer, scaler, device, precision, accumulation,
-                                   limits.get("max_train_batches"))
-        validation = evaluate(model, validation_loader, device, precision, limits.get("max_validation_batches"))
+                                   limits.get("max_train_batches"), runtime.progress_every, train_performance)
+        validation = evaluate(model, validation_loader, device, precision, limits.get("max_validation_batches"),
+                              runtime.progress_every, validation_performance)
         improved = validation["ap"] > best_ap
         best_ap, bad_epochs = (validation["ap"], 0) if improved else (best_ap, bad_epochs + 1)
         history.append({"epoch": epoch, "learning_rate": used_lr, "train": train_result, "validation": validation})
@@ -252,9 +294,14 @@ def train_run(config: dict, manifest: dict, statistics: dict, device_name: str =
                  "manifest_fingerprint": manifest["fingerprint"], "statistics_fingerprint": statistics["fingerprint"],
                  "resolved_config": resolved, "statistics": statistics, "run_kind": run_kind,
                  "model_kind": model_factory.__qualname__, "device_type": device.type}
+        save_started = time.perf_counter()
         save_checkpoint(checkpoint_dir / "latest.pt", state)
         if improved:
             save_checkpoint(checkpoint_dir / "best.pt", state)
+        with (log_dir / "performance.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"epoch": epoch, "train": train_performance,
+                                     "validation": validation_performance,
+                                     "checkpoint_seconds": time.perf_counter() - save_started}) + "\n")
         (log_dir / "history.jsonl").write_text("".join(json.dumps(row, allow_nan=False) + "\n" for row in history), encoding="utf-8")
         print(json.dumps(history[-1]), flush=True)
     return {"history": history, "best_validation_ap": best_ap, "checkpoint_dir": str(checkpoint_dir),
