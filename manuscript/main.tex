@@ -1,0 +1,38 @@
+% ICME 2027 regular paper, anonymous working draft.
+% Start from the IEEE SPS template v1.1 dated 2026/11/02.
+\documentclass[10pt,doubleanonymous]{ieeeconf}
+\usepackage{booktabs}
+
+% The conference specifies the literal anonymous byline. Leave the class intact.
+\makeatletter
+\patchcmd{\ieeeconf@printanonymousauthors}{Anonymous submission}
+  {Anonymous ICME Submission}{}{\PackageWarning{icme}{Check the anonymous byline}}
+% lineno 5.7 on recent LaTeX writes column markers one column late.
+% Attach each marker to the top of its own column, as in the legacy driver.
+\IfFormatAtLeastTF{2025-06-01}{%
+  \@ifpackagelater{lineno}{2026/02/16}{%
+    \@ifpackagelater{lineno}{2026/02/17}{}{%
+      \RemoveFromHook{build/column/before}[lineno]%
+      \AddToHook{build/column/after}{%
+        \setbox\@outputbox\vbox{%
+          \boxmaxdepth\@maxdepth
+          \protected@write\@auxout{}{%
+            \string\def\string\@LN@column{\if@firstcolumn1\else2\fi}}%
+          \box\@outputbox}}%
+    }%
+  }{}%
+}{}
+\makeatother
+
+\title{Learning Directional Wavelet Relations for AI-Generated Image Detection with DOF-Net}
+\begin{document}
+\maketitle
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/method}
+\input{sections/experiments}
+\input{sections/conclusion}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

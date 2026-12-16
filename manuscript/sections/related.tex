@@ -1,0 +1,8 @@
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Local measurements for image forensics}
+Tan et al.~\cite{tan2024npr} represent neighboring pixel relationships by subtracting a reference pixel within each local grid. Zhou et al.~\cite{zhou2026mapping} instead transform individual intensities through a nonmonotonic mapping. The order of operations matters for DOF-Net. We average each block before applying the fixed mapping, so the intensity representation is invariant to permutations within that block. We preserve the original pixel order when computing directional contrasts.
+
+\subsection{Wavelet statistics and learned representations}
+Lyu and Farid~\cite{lyu2005realistic} modeled dependencies among wavelet magnitudes using linear prediction and summarized prediction errors with image statistics. Wolter et al.~\cite{wolter2022wavelets} trained classifiers on multiscale wavelet packets. We revisit the prediction problem on a single grid of signed coefficients. Our predictor uses only spatial neighbors of the same band and color. A separate operation compares directions after embedding each coefficient with its residual, keeping the resulting similarity maps available to a convolutional encoder.

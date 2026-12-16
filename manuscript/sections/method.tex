@@ -1,0 +1,104 @@
+\section{Method}
+\label{sec:method}
+
+DOF-Net uses two measurements of each image block. The block mean determines the input to an intensity encoder. Three signed contrasts determine the input to a detail encoder through two comparisons, one across neighboring blocks and one across directions within each block. We fuse the two representations after spatial pooling.
+
+\subsection{A common grid for intensity and detail}
+\label{sec:haar}
+
+Given an RGB crop $X\in[0,255]^{256\times256\times3}$, we apply a single orthonormal Haar transform to each color channel. At grid location $p$, let $(a,b,c,d)$ denote the four samples of a nonoverlapping $2\times2$ block in raster order. We fix the signs and band order by
+\begin{equation}
+\label{eq:haar}
+\begin{aligned}
+L     &= (a+b+c+d)/2, & D_1 &= (a-b+c-d)/2,\\
+D_2   &= (a+b-c-d)/2, & D_3 &= (a-b-c+d)/2.
+\end{aligned}
+\end{equation}
+Here $L$ is the LL band. The LH, HL, and HH bands $(D_1,D_2,D_3)$ measure left--right, top--bottom, and diagonal contrasts, respectively. All four tensors have shape $128\times128\times3$. Thus $D_i(p)$ and $D_j(p)$ refer to the same four pixels, while $D_i(p)$ and $D_i(p+\delta)$ describe distinct blocks for an in-bounds nonzero offset $\delta$.
+
+Table~\ref{tab:blocks} illustrates why the signs matter. The two blocks have identical means and identical squared contrasts in every band. Reversing the top--bottom contrast changes its product with the left--right contrast from $4$ to $-4$.
+
+\begin{table}[t]
+\centering
+\caption{Two single-channel blocks in raster order. Only the sign of $D_2$ changes. The last column illustrates a signed interaction before learning.}
+\label{tab:blocks}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+$(a,b,c,d)$ & $L/2$ & $D_1$ & $D_2$ & $D_3$ & $D_1D_2$\\
+\midrule
+$(130,128,128,126)$ & 128 & 2 & $2$  & 0 & $4$\\
+$(128,126,130,128)$ & 128 & 2 & $-2$ & 0 & $-4$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Mapping block means}
+\label{sec:low}
+
+The LL coefficient of a constant block with intensity $v$ is $2v$. We therefore use $M=L/2$ to recover the block mean on the original intensity scale. We adapt the fixed pixel mapping of Zhou et al.~\cite{zhou2026mapping} to this mean, retaining fractional values throughout. With $\operatorname{nint}$ denoting nearest-integer rounding with ties to even, the low-frequency branch receives
+\begin{equation}
+\label{eq:mapping}
+U=\mathcal{S}_{L}\bigl(\phi(M)\bigr),\quad
+\phi(v)=v-\frac{256}{100}\operatorname{nint}\!\left(\frac{100v}{256}\right).
+\end{equation}
+The mapping returns the signed distance to the nearest point on a grid with spacing $2.56$. For example, means of $129.25$ and $129.50$ map to $1.25$ and $-1.06$, respectively. This discontinuity breaks the ordering of intensities across a rounding boundary while preserving the spatial arrangement of the blocks. We compute the mapping in double precision before converting its output to single precision.
+
+For both branches, $\mathcal{S}$ denotes channel-wise standardization $(x-\mu)/(\sigma+\epsilon)$ with $\epsilon=10^{-6}$. We estimate the moments once on unaugmented training crops and keep them fixed. The three low-frequency channels use statistics of $\phi(M)$. The nine detail channels use statistics of the signed coefficients before any learned operation. We denote the resulting standardized RGB detail bands by $B_i=\mathcal{S}_{i}(D_i)$.
+
+\subsection{Wavelet Directional Relation Mining}
+\label{sec:wdrm}
+
+Wavelet Directional Relation Mining (WDRM) first compares each coefficient with its spatial neighbors in the same band. It then compares the three resulting descriptions at each location. The neighborhood filters can adapt to each direction, whereas the comparison uses a shared coordinate system.
+
+\subsubsection{Intra-band Neighborhood Context Residual (INCR)}
+For color channel $k$ and band $i$, we exclude the center from the set of offsets $\mathcal{N}=\{-1,0,1\}^2\setminus\{(0,0)\}$. The prediction and residual are
+\begin{equation}
+\label{eq:incr}
+\begin{aligned}
+\widehat B_{i,k}(p)&=\sum_{\delta\in\mathcal{N}}
+ w_{i,k}(\delta)\,B_{i,k}(p+\delta),\\
+R_{i,k}(p)&=B_{i,k}(p)-\widehat B_{i,k}(p).
+\end{aligned}
+\end{equation}
+We implement this predictor as a bias-free depthwise convolution with reflection padding and a fixed zero center. Each band has its own kernels. We initialize all eight active weights to $1/8$ and learn them through the classification loss without a sum constraint. At initialization, a constant neighborhood gives zero residual, while an isolated coefficient on a zero background survives unchanged. The mask prevents the predictor from copying the center directly throughout training.
+
+A small residual can arise in both a weak response and a strong, locally predictable one. We retain the coefficient alongside its residual and apply the same affine $1\times1$ convolution to all three bands,
+\begin{equation}
+\label{eq:embed}
+e_i(p)=W[B_i(p)\,;\,R_i(p)]+b,\qquad W\in\mathbb{R}^{16\times6},
+\end{equation}
+where brackets denote channel concatenation. Sharing $W$ and $b$ gives each output coordinate the same interpretation as a linear combination of the six inputs plus a bias.
+
+\subsubsection{Signed comparisons across bands}
+Inter-band Directional Correlation Refinement (IDCR) compares embeddings at the same location using a signed, regularized cosine similarity,
+\begin{equation}
+\label{eq:idcr}
+\begin{aligned}
+u_i(p)&=\frac{e_i(p)}{\lVert e_i(p)\rVert_2+\epsilon},\\
+c_{ij}(p)&=u_i(p)^\top u_j(p),\qquad 1\leq i<j\leq3.
+\end{aligned}
+\end{equation}
+The inner product spans 16 channels at a single location. Its sign measures agreement in the learned space and can differ from that of the raw product in Table~\ref{tab:blocks}. We clip numerical overshoots to $[-1,1]$.
+
+These similarities are the three distinct off-diagonal entries of the local Gram matrix of $[u_1,u_2,u_3]$. They supply pairwise products that an affine projection of the embeddings alone cannot compute. We retain the unnormalized embeddings to preserve response magnitudes and fuse the two representations as
+\begin{equation}
+\label{eq:fusion}
+\begin{aligned}
+Z&=[e_1\,;\,e_2\,;\,e_3\,;\,c_{12}\,;\,c_{13}\,;\,c_{23}],\\
+V&=\operatorname{GELU}\bigl(\operatorname{GN}_{8}
+  (\operatorname{Conv}_{1\times1}(Z))\bigr).
+\end{aligned}
+\end{equation}
+The convolution maps $3\times16+3=51$ channels to 32. Group normalization uses eight groups. The output $V$ retains the $128\times128$ grid. WDRM stores 1,921 parameters, including nine permanently masked center weights. Computing the three similarities introduces no additional parameters.
+
+\subsection{Joint classification}
+\label{sec:classification}
+
+Independent ResNet-18 encoders~\cite{he2016resnet} process $U$ and $V$. Since Haar decomposition halves the resolution, we use a $3\times3$ stride-one stem without max pooling. Four stages with strides $(1,2,2,2)$ yield $16\times16\times512$ features per branch. Global average pooling gives vectors $f_L$ and $f_H$.
+
+We map $[f_L\,;\,f_H]$ from 1024 to 512 dimensions, then apply batch normalization, ReLU, dropout ($0.3$), and a linear layer with two logits. For generated-class softmax score $s(X)$ and label $y$ ($1$ for generated, $0$ for real), we train from scratch by minimizing the mean cross-entropy
+\begin{equation}
+\label{eq:loss}
+\ell(X,y)=-y\log s(X)-(1-y)\log(1-s(X)).
+\end{equation}
+At inference we disable dropout, use running batch statistics, and predict the generated class when $s(X)\geq 0.5$.
