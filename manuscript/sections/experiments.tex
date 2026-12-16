@@ -1,0 +1,14 @@
+\section{Experimental Design}
+\label{sec:experiments}
+
+\subsection{Cross-generator evaluation}
+We follow the single-source setting of GenImage~\cite{zhu2023genimage}. The source is Stable Diffusion v1.4 (SD1.4). Each of the eight official validation subsets serves as a test set. Our split procedure removes duplicate decoded images within each test subset and excludes source training candidates that overlap any test subset by pixel identity or content group. We group visually similar images by connected components of perceptual hashes at Hamming distance at most four. We deduplicate the remaining candidates and split groups into training and validation sets at approximately 9:1.
+
+We select the checkpoint by average precision (AP) on the source validation split. We compute AP and accuracy separately for each generator because the test subsets can share real images. We distinguish SD1.4 performance from the unweighted mean over the seven unseen generators. Compression and image size can confound detection on GenImage~\cite{grommelt2025jpeg}. A comparison under matched preprocessing is therefore important for interpreting any transfer gain.
+
+\subsection{Implementation settings}
+We resize the shorter side to 256 pixels by bicubic interpolation and take a centered $256\times256$ crop. During training we flip crops horizontally with probability $0.5$. The default configuration uses class-balanced sampling with replacement, batches of 32, and AdamW with learning rate and weight decay both set to $10^{-4}$. The schedule includes two warm-up epochs followed by cosine decay, with a maximum of 30 epochs and early stopping after five epochs without a validation AP improvement.
+% Reconcile every setting with the final run logs. Add actual seeds and counts.
+% Main results: per-generator ACC and AP, seen, unseen macro and all macro.
+% Ablations: E1--E10, then capacity and alignment controls as documented.
+% Robustness: report only evaluated conditions. See outline.md for priorities.
