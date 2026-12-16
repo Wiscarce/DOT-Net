@@ -1,6 +1,6 @@
 # GenImage 主实验、补充实验与服务器操作
 
-更新于 2026-12-14。主实验为 SD1.4 单源训练、八生成器测试，补充实验为七训一测 LOGO。本文覆盖 GenImage 数据准备、训练与独立测试。外部数据集加载器、JPEG/尺寸偏差控制实验留待后续实现。
+更新于 2026-12-16；实验协议沿用 2026-12-14 修订版。主实验为 SD1.4 单源训练、八生成器测试，补充实验为七训一测 LOGO。本文覆盖 GenImage 数据准备、训练与独立测试。外部数据集加载器、JPEG/尺寸偏差控制实验留待后续实现。
 
 2026-12-15 补充：[训练性能说明](performance.md) 提供运行时 worker/预取/锁页内存选项、批次进度与吞吐测量。运行选项不改变实验配置指纹，可用于已有 checkpoint 的后续恢复；当前运行的进程不自动应用修改。
 
@@ -57,52 +57,33 @@
 
 checkpoint 保存模型、统计量、解析配置、优化器、调度器、GradScaler、随机数状态及 epoch。只支持 epoch 边界恢复。恢复时核对配置、manifest、统计量、设备类型和运行类型，主实验与补充实验不混用 checkpoint。已有运行拒绝直接覆盖。
 
-## 服务器当前阶段
+## 服务器当前阶段（2026-12-16 接管快照）
 
-先通过 Git 同步本地更改，保留项目、数据、压缩包、outputs 和 dot 环境。如果 `git status --short` 显示已跟踪配置或代码改动，先备份或比较该改动，再拉取，避免覆盖。代码尚未推送时仅运行 git pull 不会得到本次变更。
+截至 2026-12-16 19:39（Asia/Shanghai），当前目录为 `/root/autodl-tmp/DOT-Net`，main 提交 `5734ff4`。主实验 seed 42 的进程 PID 87089 于 2026-12-14 16:47 启动，使用 `dot` 的 Python 3.11.18、PyTorch 2.7.1+cu128、RTX 5090、CUDA/BF16。默认终端 Python 指向 base 3.12.3，后续开发和验证须明确使用 `/root/miniconda3/envs/dot/bin/python` 或激活 dot。保持当前训练运行，不启动第二个进程写入同一目录。
 
-更新完成后在服务器项目根目录执行。
+已存在并核验的产物：
 
-```bash
-source /root/miniconda3/etc/profile.d/conda.sh
-conda activate dot
-cd /root/autodl-tmp/DOT-Net
-python -m unittest discover -s tests -v
-python -u -m scripts.prepare_genimage --config configs/default.yaml
-```
+- 共用索引 `outputs/manifests/genimage_index.json`，准备日志记录 2,681,150 条有效记录；本次未重扫索引或全量图片。
+- 主实验清单 `outputs/manifests/main/sd14.json`：train 291,366、validation 32,373；八个测试子集按配置顺序为 ADM 12,000、BigGAN 12,000、Midjourney 11,998、VQDM 12,000、GLIDE 12,000、SD1.4 12,000、SD1.5 15,990、Wukong 11,999。
+- 冲突审计：过滤 156 条候选（109 条 exact_pixels、47 条 group_only，涉及 132 个组），再去除 102 条候选内部重复；17 张显式排除文件仍为 0 字节。
+- 训练统计量 `outputs/statistics/main/sd14.json`：sample_count=291,366、fit_split=train、augmentation=false。重新计算的清单、统计量及训练记录指纹均匹配；训练/验证/测试并集之间的组、像素哈希和路径交叉均为零。
+- `outputs/validation/real_data_bf16_smoke.json` 记录真实训练数据两个 AdamW 更新通过；此项是有界诊断，不是正式测试结果。
+- `outputs/logs/main/sd14_single_source_seed42/history.jsonl` 记录完成 14 轮（epoch 0–13）；`latest.pt` 于 12 月 16 日 16:22 保存，next_epoch=14、bad_epochs=1，checkpoint 身份与配置/清单/统计量一致。推断正在第 15 轮，但旧版日志没有批次进度，不能确认当前批次或训练/验证阶段。
+- `best.pt` 于 12 月 16 日 12:45 保存，来自 epoch 12（第 13 轮），源域验证 AP/AUC=1.0、ACC=0.9999691101。验证指标不能代表八生成器泛化性能。
 
-当前阶段只生成清单。检查摘要中的 `protocol=single_source`、`training_generator=SD1.4`、train/validation 数量、八项 test_sizes、17 张空图及新的冲突审计。保留原索引，不传 `--reindex`，不再套用旧 `--exclude-overlap-from-seen` 命令。
+主实验配置、解析配置与文档协议一致：SD1.4 单源训练、八生成器测试、验证 AP 选模，标准化已自动启用。未发现正式八生成器测试报告、seed 123/2026 或补充 LOGO 训练产物。真实 CUDA checkpoint 已可在 CPU 上读取并核对；实际恢复训练尚未验证。
 
-核对清单后计算训练集统计量。
+当前进程启动时 checkout 为 `4b4c06a`，12 月 16 日更新到 `5734ff4` 的吞吐优化不会自动应用于它；未生成新版 runtime.jsonl/performance.jsonl。短时采样出现 I/O 等待和较低 GPU 利用率，同时读取量仍增长，只能提示潜在输入瓶颈，不能据此认定卡死或量化加速空间。
 
-```bash
-python -u -m scripts.compute_statistics --config configs/default.yaml
-```
-
-统计量计算会读取最终训练清单的全部图片，应等待完整完成。确认其 sample_count 与清单 train 大小一致。
-
-后续训练启动命令如下，服务器真实数据训练尚未执行。
+后续先等待当前训练按既定 epoch/早停规则结束，再核验最终 checkpoint，并独立测试验证 AP 选出的 best.pt。下列为后续测试入口，本次接管未执行：
 
 ```bash
-python -u -m scripts.train --config configs/default.yaml --device cuda
-```
-
-同配置恢复命令如下。
-
-```bash
-python -u -m scripts.train --config configs/default.yaml --device cuda \
-  --resume outputs/checkpoints/main/sd14_single_source_seed42/latest.pt
-```
-
-训练完成后用验证 AP 选出的 best.pt 独立测试。
-
-```bash
-python -u -m scripts.evaluate --config configs/default.yaml --device cuda \
+/root/miniconda3/envs/dot/bin/python -u -m scripts.evaluate --config configs/default.yaml --device cuda \
   --checkpoint outputs/checkpoints/main/sd14_single_source_seed42/best.pt \
   --output outputs/evaluation/main/sd14_seed42.json
 ```
 
-测试入口核对 checkpoint 和 manifest 指纹，使用 checkpoint 内训练统计量及预处理，无测试增强，不调整阈值，不回写模型或选取最优测试 epoch。输入 checkpoint 必须来自可信训练运行。
+测试入口核对 checkpoint 和 manifest 指纹，使用 checkpoint 内训练统计量及预处理，无测试增强，不调整阈值，不回写模型或选取最优测试 epoch。输入 checkpoint 必须来自可信训练运行。数据清单与训练统计量已经生成，无需再次准备；未来只有在确有数据或协议变更需求时才重新准备，不能覆盖当前运行使用的产物。
 
 ## 补充 LOGO 实验
 
@@ -127,6 +108,6 @@ python -m scripts.train --config configs/logo.yaml --synthetic-smoke
 
 默认合成模式走完整主实验流程，生成 96 张随机图片，源域拟合清单为 train 6、validation 2，每个测试子集 4 张。它完成两个 epoch 编号的有界训练和 checkpoint 恢复，并用 best.pt 对八个测试子集评估。补充模式仍为 train 42、validation 14、test 4。随机输入的指标不能评价真实检测性能。
 
-临时图片和 checkpoint 随合成工作目录清理，仅保留 summary.json、statistics.synthetic.json。真实数据加载、归一化与训练吞吐需要在服务器验证，已完成的随机 GPU/BF16 检查见 [环境记录](<../Server Environment.md>)。
+临时图片和 checkpoint 随合成工作目录清理，仅保留 summary.json、statistics.synthetic.json。真实数据加载、归一化和 BF16 训练已有服务器产物；优化后吞吐与实际 CUDA 恢复仍待验证。历史随机 GPU/BF16 检查见 [环境记录](<../Server Environment.md>)。
 
-2026-12-14 本地 Python 3.11.15 / PyTorch 2.2.2 CPU 完成 65 项单元测试，两套完整 DOF-Net 合成训练、恢复和独立测试均通过。摘要见 [验证快照](validation/sd14_protocol_cpu.json)。服务器尚未执行新协议的真实数据清单与训练。
+2026-12-14 本地 Python 3.11.15 / PyTorch 2.2.2 CPU 完成 65 项单元测试，两套完整 DOF-Net 合成训练、恢复和独立测试均通过。摘要见 [验证快照](validation/sd14_protocol_cpu.json)。该记录为当时状态；服务器现已完成主实验清单、统计量并运行真实训练，见上方接管快照。

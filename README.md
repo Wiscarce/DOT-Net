@@ -4,7 +4,7 @@
 
 已实现固定一级 Haar、低频 Pixel Mapping、高频 WDRM、两路从头初始化的 Modified ResNet-18，以及融合分类头。现已增加 GenImage 数据加载、SD1.4 单源主实验与补充分组 LOGO 清单、训练集统计量和可恢复的训练入口，模型源码保持不变。
 
-本地 CPU 验证日期：2026-12-10（Asia/Shanghai）。**52 项单元测试通过，完整 DOF-Net 合成数据训练及 checkpoint 恢复 smoke test 通过。** 数据与训练用法见 [训练流程说明](docs/training_pipeline.md)，结果快照见 [合成 smoke 摘要](docs/validation/synthetic_smoke_cpu.json)。模型数值实现与复查见 [模型实现说明](docs/implementation.md)。未开展真实数据正式训练。
+本地 CPU 验证日期：2026-12-10（Asia/Shanghai）。**52 项单元测试通过，完整 DOF-Net 合成数据训练及 checkpoint 恢复 smoke test 通过。** 数据与训练用法见 [训练流程说明](docs/training_pipeline.md)，结果快照见 [合成 smoke 摘要](docs/validation/synthetic_smoke_cpu.json)。模型数值实现与复查见 [模型实现说明](docs/implementation.md)。以上为当时的历史验证结果；当前服务器训练状态见下文。
 
 2026-12-13 增加已核验空图片的显式排除支持后，本地 Python 3.11.15 / PyTorch 2.2.2 CPU 的 **58 项单元测试通过**，完整模型合成训练和 checkpoint 恢复检查再次通过；服务器在 e0743ee 上已完成全量索引。
 
@@ -13,6 +13,8 @@
 2026-12-15 新增多进程预取、可选锁页内存和非阻塞传输，合并梯度检查的 CPU/CUDA 同步，并增加批次进度、分阶段吞吐记录和有界真实数据吞吐检查。模型和实验配置不变，运行选项可在恢复时独立设置；当前运行中的进程不会自动应用修改。用法与验证边界见 [训练性能说明](docs/performance.md)，实际加速幅度待服务器测量。
 
 2026-12-14 本地 **65 项单元测试通过**，主实验与补充实验的完整模型合成训练、checkpoint 恢复和独立测试通过。[验证快照](docs/validation/sd14_protocol_cpu.json) 仅记录合成执行结果。
+
+2026-12-16 19:39（Asia/Shanghai）服务器接管快照：SD1.4 单源主实验 seed 42 正在运行，已完成 14 轮（日志 epoch 0–13），latest.pt 的 next_epoch=14；当前轮内进度无法由旧版日志精确确认。best.pt 来自 epoch 12（第 13 轮），源域验证 AP/AUC=1.0、ACC=0.9999691101；尚未发现正式八生成器测试、其他种子或 LOGO 结果。训练清单、统计量和 checkpoint 指纹匹配，真实训练已启用标准化。详情见 [训练流程](docs/training_pipeline.md) 和 [服务器记录](<Server Environment.md>)。当前进程继续使用启动时的旧代码，未应用后续吞吐优化。
 
 ## 目录与文件功能
 
@@ -106,7 +108,7 @@ with torch.no_grad():
     high = model.encode_high(lh, hl, hh)  # 仅运行高频分支
 ```
 
-输入应为 **0–255 尺度的 float32 RGB**，不可提前除以 255 或做 ImageNet Normalize。LL/2 保留分数，不转 uint8。默认配置关闭数据标准化，仅用于无真实统计量的随机输入 smoke test；正式实验前必须在训练划分上计算并填写低频 3 通道、高频 9 通道的统计量，然后设置 `normalization.enabled: true`。启用但缺统计量会报错。
+输入应为 **0–255 尺度的 float32 RGB**，不可提前除以 255 或做 ImageNet Normalize。LL/2 保留分数，不转 uint8。默认配置关闭数据标准化，仅用于无真实统计量的随机输入 smoke test；正式训练入口从最终训练划分的统计量文件读取低频 3 通道、高频 9 通道参数，校验清单和预处理后自动启用标准化，无需手工修改默认 YAML。独立构造启用标准化的模型时仍须提供统计量。
 
 分类头严格保留 `BatchNorm1d(512)`：训练 batch size 必须至少为 2；推理支持 batch size 1。训练 DataLoader 已使用 `drop_last=True`，实际处理和丢弃的抽样数会记录到日志中。
 
@@ -125,7 +127,7 @@ nvcc --version
 df -h /root/autodl-tmp
 ```
 
-激活已验证的 `dot` 环境后检查。若换到其他实例，先核验环境是否存在；不向 base 安装项目依赖。当前 `requirements.txt` 的 `torch<2.6` 仍与 RTX 5090 环境冲突，请按服务器环境记录单独安装。
+激活已验证的 `dot` 环境后检查。若换到其他实例，先核验环境是否存在；不向 base 安装项目依赖。`requirements.txt` 的 PyTorch 范围已更新为 `>=2.2,<2.8`，容纳服务器已实测的 2.7.1；它不是环境锁文件，也不指定 CUDA wheel。RTX 5090 的实测组合为 2.7.1+cu128，现有 `dot` 环境直接复用，无需安装或升级。CPU CI 仍固定 2.5.1。
 
 ```bash
 source /root/miniconda3/etc/profile.d/conda.sh
@@ -186,9 +188,9 @@ GPU 分配后再执行：
 python -m scripts.inspect_model --config configs/default.yaml --device cuda --batch-size 2 --backward --output outputs/model_inspection_cuda.json
 ```
 
-该 CUDA 命令测量的是 FP32 模型检查。2026-12-12 用户实测：52 项单元测试通过，batch 2 完整模型 FP32 CUDA 前后向通过；另调用现有训练器完成 BF16、batch 32 的两个随机数据 AdamW 更新，峰值已分配显存约 3.20 GiB。BF16 结果来自独立检查，不是该命令的 AMP 测量；真实数据训练和 GPU checkpoint 恢复尚未验证。脚本输出总参数、各顶层模块参数、全部中间尺寸、Conv2d/Linear MACs 与 FLOPs 估计、预热后前向耗时和 CUDA 峰值已分配显存。它不访问真实数据，也不执行训练循环。
+该 CUDA 命令测量的是 FP32 模型检查。2026-12-12 用户实测：52 项单元测试通过，batch 2 完整模型 FP32 CUDA 前后向通过；另调用现有训练器完成 BF16、batch 32 的两个随机数据 AdamW 更新，峰值已分配显存约 3.20 GiB。BF16 结果来自独立检查，不是该命令的 AMP 测量；该次检查当时未覆盖真实训练和 GPU checkpoint 恢复。当前已存在真实数据训练日志与 GPU 训练 checkpoint；实际恢复执行仍未验证。脚本输出总参数、各顶层模块参数、全部中间尺寸、Conv2d/Linear MACs 与 FLOPs 估计、预热后前向耗时和 CUDA 峰值已分配显存。它不访问真实数据，也不执行训练循环。
 
-数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。2026-12-13 用户确认数据集迁移完成，GenImage 路径为 `/root/autodl-tmp/datasets/GenImage`；2026-12-14 已索引 2,681,150 条记录，ADM 划分因 103 个组跨训练候选和测试集而停止。该 121 条冲突属于旧 ADM 留出实验；主实验需重新计算 SD1.4 候选对八个测试池的冲突。按 [训练流程](docs/training_pipeline.md) 复用索引生成新清单。真实数据划分、训练集统计量和训练仍待验证。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
+数据准备、统计和正式训练入口现已实现，后续服务器运行命令见 [训练流程说明](docs/training_pipeline.md)。2026-12-13 用户确认数据集迁移完成，GenImage 路径为 `/root/autodl-tmp/datasets/GenImage`；2026-12-14 已索引 2,681,150 条记录，ADM 划分因 103 个组跨训练候选和测试集而停止。该 121 条冲突属于旧 ADM 留出实验；主实验现已复用索引完成八测试池冲突过滤：排除 156 条候选（109 条像素相同、47 条仅同组），随后去除 102 条候选内部重复，得到 train 291,366、validation 32,373。训练统计量 sample_count=291,366，真实训练已进行；接管时重新计算清单及统计量指纹，并核对训练、验证与测试并集无组、像素哈希或路径交叉。该检查未重新扫描全量图片内容。初始训练设置集中保存：AdamW、batch 32、30 epochs、LR/WD 均为 1e-4、cosine、2 epochs warmup，三个计划 seed 分别运行。
 
 首次全量索引发现 17 张 0 字节图片，用户已确认对应保留压缩包条目也全部为 0 字节。默认配置现引用显式排除清单，只排除这 17 个仍为空的文件，并将路径、原因及大小记录到索引和划分的 `excluded_images`；其他坏图继续报错。清单修改后拒绝复用旧策略索引，文件恢复为非空时要求复核清单。原始图片不删除，详细处理规则见训练流程。
 
@@ -196,4 +198,4 @@ python -m scripts.inspect_model --config configs/default.yaml --device cuda --ba
 
 GitHub Actions 配置在 push/PR 时执行 CPU 单元测试和完整模型的合成 smoke；工作流使用 Python 3.11、PyTorch 2.5.1 CPU。该 CI 环境与本地实测环境分别记录，首次远程运行结果以 Actions 页面为准。
 
-`outputs/`、数据、模型权重、日志及本机配置均不进入 Git。`docs/validation/` 仅保存小型合成诊断摘要，不包含图片、checkpoint 或可用于真实训练的统计量。仓库目前是实现与合成验证阶段，尚无正式检测性能结果。
+`outputs/`、数据、模型权重、日志及本机配置均不进入 Git。`docs/validation/` 仅保存小型合成诊断摘要，不包含图片、checkpoint 或可用于真实训练的统计量。仓库已进入真实数据主实验训练阶段；当前只有源域验证结果，尚未发现正式跨生成器检测性能报告。

@@ -1,6 +1,6 @@
 # DOF-Net 服务器环境与验证记录
 
-更新日期：2026-12-14（Asia/Shanghai）。环境与模型实测日期为 2026-12-12；2026-12-13 按用户提供的位置修正 GenImage 路径，并记录用户确认数据集迁移完成。当前记录来自用户在新 AutoDL 实例执行并贴回的终端输出及路径说明；本地助手未直接连接服务器。以下实测结果仅对应本次环境和运行条件，本次全量索引对应服务器提交 `e0743ee`。
+更新日期：2026-12-16（Asia/Shanghai）。本次助手已直接在服务器完成接管核验：当前 checkout 为 main / `5734ff4`，SD1.4 主实验 seed 42 正在运行，已完成 14 轮；详细数据、checkpoint 与未验证边界见 [训练流程](docs/training_pipeline.md)。12 月 12–14 日的用户贴回结果保留为历史记录，本次未重跑历史测试、安装依赖或操作训练进程。全量索引最初对应服务器提交 `e0743ee`。
 
 ## 1. 项目与环境命名
 
@@ -35,7 +35,7 @@
 
 磁盘是检查时的文件系统视图：`/` 为 overlay，显示总量 15T、可用 3.0T；`/root/autodl-tmp` 为网络挂载，显示总量 100T、可用 80T。**这些不是个人存储配额**；实际配额仍需查看 AutoDL 控制台。
 
-系统 CUDA Toolkit / `nvcc` 版本本次未提供。不能由驱动显示的 13.1 推断已安装 Toolkit 13.1。当前使用官方 PyTorch wheel 及其 CUDA 运行时依赖，不需要为现有纯 PyTorch 模型额外安装系统 Toolkit。
+2026-12-16 直接检查：系统 CUDA Toolkit / `nvcc` 为 12.4（V12.4.131），与 PyTorch wheel 自带 runtime 12.8 不同。不能由驱动显示的 13.1 推断已安装 Toolkit 13.1。当前使用官方 PyTorch wheel 及其 CUDA 运行时依赖，不需要为现有纯 PyTorch 模型额外安装系统 Toolkit。
 
 ## 3. 已验证的 dot 软件环境
 
@@ -82,9 +82,9 @@ python -m pip check
 
 `python=3.11` 指定 minor 版本；本次实际解析为 3.11.18，不保证以后创建时解析到相同 patch。完整传递依赖以实际环境快照为准。
 
-**依赖文件的已知限制：** 当前根目录 `requirements.txt` 仍为旧 CPU/旧服务器范围 `torch>=2.2,<2.6`，与本次 RTX 5090 环境冲突。新实例按上面单独安装，暂不执行 `pip install -r requirements.txt`，否则会尝试将 torch 降回旧范围。本次仅更新环境文档，未扩大依赖范围或修改 CPU CI；CPU CI 仍使用 2.5.1。
+**依赖声明与实际环境：** 2026-12-16 将 `requirements.txt` 的 torch 上限从 `<2.6` 调整为 `<2.8`，容纳已实测的 2.7.1；未安装或升级任何依赖，CPU CI 仍固定 2.5.1。此文件是兼容范围，不是锁文件，未声明所有中间版本均已验证，也不选择 CUDA wheel。RTX 5090 复现以本节实测组合 2.7.1+cu128 为准，已有 dot 环境直接复用。默认终端指向 base Python 3.12.3，后续执行须明确使用 dot；2026-12-16 直接读取的 Python、torch、NumPy、PyYAML、Pillow 版本及 CUDA/BF16 能力与表格一致。pip check 和构建架构列表仍为 12 月 12 日记录，本次未重跑。
 
-环境快照命令已提供给用户，**尚未收到执行结果**：
+以下为可选环境导出步骤；截至本次检查，outputs 下未发现环境导出文件，本次未执行：
 
 ```bash
 mkdir -p outputs/environment
@@ -98,7 +98,7 @@ conda env export -n dot --no-builds > outputs/environment/conda-dot.yaml
 
 - 基础矩阵运算：FP32、BF16 前向与反向均 PASS。
 - `python -m unittest discover -s tests -v`：**52 项全部通过，用时 43.773 秒**。
-- 测试日志出现旧 `torch.cuda.amp.GradScaler` 的 FutureWarning，没有导致测试失败；尚未迁移该 API。
+- 测试日志出现旧 `torch.cuda.amp.GradScaler` 的 FutureWarning，没有导致测试失败；后续 `5734ff4` 已迁移该 API，但当前运行的旧训练进程仍会显示旧警告。
 - 单元测试中的训练指标来自测试夹具，不能当作真实检测性能。
 
 ### 4.2 完整模型 FP32 CUDA 检查
@@ -157,20 +157,20 @@ python -m scripts.inspect_model \
 - 用户提供的目录树还显示 `/root/autodl-tmp/datasets/` 下的 Chameleon、DDA-COCO、ForenSynths、SynthBuster、aigc_detect_benchmark、coco2017 和 places365。这里只记录迁移完成的用户说明与目录可见性，其他数据集的样本数、内容完整性、标签和评测加载器兼容性均未核验。
 - 旧实例的图像计数、压缩包和解压状态只保留为历史资料；不能当作新实例的全量核验结果。
 - 默认配置关闭标准化供随机输入检查。真实训练入口会验证最终训练划分的统计量并生成启用标准化的解析配置。不能用随机输入或测试夹具统计量替代真实训练统计量。
-- **本实例尚未验证**：迁移前后文件一致性、冲突处理后的 LOGO 划分、真实训练集统计量、真实数据 CUDA/BF16 训练、GPU checkpoint 保存与恢复、长期运行及正式检测指标。
+- **2026-12-16 已核验**：主实验清单、真实训练集统计量、真实 CUDA/BF16 训练记录及 GPU 训练 checkpoint 的 CPU 读取与身份一致性。统计量 sample_count=291,366；训练已持续约两天。**仍未验证**：迁移前后全量文件一致性、冲突处理后的 LOGO 划分、实际 CUDA checkpoint 恢复、正式八生成器检测性能及多种子结果。
 - 旧本地 CPU 合成 smoke 和 checkpoint 恢复记录仍见 [训练流程](docs/training_pipeline.md)；本次随机 GPU 检查不代表已在新实例重复完整恢复流程。
 
-下一步按 [训练流程](docs/training_pipeline.md) 复用已有索引，处理候选池与 ADM 测试侧的分组冲突。核对清单后再计算训练集统计量。
+下一步保持当前主实验运行；结束后核验最终 checkpoint，再按 [训练流程](docs/training_pipeline.md) 独立测试 best.pt。已有主实验清单和统计量无需重新生成，LOGO 继续作为补充实验。
 
 ### 2026-12-14 实验协议更新
 
 用户选定 SD1.4 单源训练、八生成器测试为主实验，默认配置 `configs/default.yaml`。补充 LOGO 使用 `configs/logo.yaml`。两套协议共用现有索引，主实验清单位于 `outputs/manifests/main/sd14.json`，统计量位于 `outputs/statistics/main/sd14.json`，checkpoint 和日志分别位于 `outputs/checkpoints/main/` 和 `outputs/logs/main/`。
 
-此前 121 条冲突是旧 ADM 留出实验的审计结果。新主实验对全部八个官方 val 测试池的并集重新过滤 SD1.4 train 候选，不预设排除数量。本地实现已更新，服务器尚待同步并运行新清单、统计量与训练。既有索引指纹和原始文件保留。步骤见 [当前训练与测试流程](docs/training_pipeline.md)。
+此前 121 条冲突是旧 ADM 留出实验的审计结果。新主实验对全部八个官方 val 测试池的并集重新过滤 SD1.4 train 候选，不预设排除数量。截至 2026-12-16，服务器已完成主实验清单、统计量并运行真实训练；主实验排除 156 条冲突候选后再去除 102 条内部重复。既有索引指纹和原始文件保留。步骤见 [当前训练与测试流程](docs/training_pipeline.md)。
 
 ## 6. 维护约定
 
-当前环境固定使用 `dot`。本地负责代码与静态检查，用户在 AutoDL 分阶段执行命令并返回结果；未经本次实测确认的信息需注明待核验。`outputs/` 中数据、权重、日志和环境快照不进入 Git。更新该文档并不表示已向 GitHub push 或已同步服务器代码。
+当前环境固定使用 `dot`。后续常规开发和验证由助手直接在服务器执行并报告结果，无需用户手工运行命令；未经实际证据确认的信息注明待核验。当前训练保持运行，文档维护不操作训练进程，不改变模型结构或实验协议。`outputs/` 中数据、权重、日志和环境快照不进入 Git。更新该文档并不表示已向 GitHub push 或已同步服务器代码。
 
 ## 7. 历史记录：旧 Beyound-Semantics 实例
 
